@@ -134,6 +134,11 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("document-upload", context =>
         RateLimitPartition.GetFixedWindowLimiter(GetSessionRateLimitPartitionKey(context),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = UploadLimits.MaxBatchFiles * 3, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Active Private Printing stage polling runs across concurrent uploads without
+    // consuming either the upload POST budget or general public endpoint capacity.
+    options.AddPolicy("relay-status-poll", context =>
+        RateLimitPartition.GetFixedWindowLimiter(GetSessionRateLimitPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var configuredCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins")
     .Get<string[]>()?
@@ -12298,7 +12303,7 @@ publicApi.MapGet("/sessions/current/local-upload-tickets/{ticketId:guid}/private
         UploadInProgress = relayUploadInProgress,
         Message = PrivateRelayProgressRules.CustomerMessage(stage)
     });
-}).RequireRateLimiting("public-api");
+}).RequireRateLimiting("relay-status-poll");
 
 publicApi.MapPost("/sessions/current/local-upload-tickets/{ticketId:guid}/cloud-recovery", async (
     Guid ticketId,

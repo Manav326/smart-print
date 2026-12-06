@@ -41,6 +41,7 @@ import {
   reportCustomerBatchPayment, reportCustomerUpiPayment, renewCustomerPrintSession, getNativeCustomerPrintSession, saveNativeCustomerPrintSession, saveNativeCustomerShopProfile, clearNativeCustomerPrintSession, resumeCustomerSession, rotateStationCode, startCustomerBatchPayment, startCustomerPayment, storeTokens,
   updatePrinterActive, updateShopPaymentSettings, updateShopPricing, updateShopPrintJobSettings,
   updateShopOwnerAccount, updateShopProfile, updateStationEnabled, uploadCustomerDocument, uploadCustomerDocumentLocally,
+  orderLocalAgentEndpoints, rememberVerifiedLocalEndpoint,
   verifyShopPayment, retryShopPdfExport, retryShopPrivateTestOutput, recordShopPrintRefund, previewShopPrintRefund, type CustomerBatchPayment, type CustomerPayment, type CustomerPhotoPricing, type ShopPayment, type ShopPaymentSettings, type ShopRefund,
   type AgentDevice, type AuthTokens, type CustomerJobStatus, type PrinterDevice, type PrinterDiagnosticAttempt, type PrinterDiagnosticProfile, type PrintQuoteResult, type ShopJobEvent,
   type QrStation, type ShopCustomer, type ShopCustomerHistory, type ShopCustomerPage, type ShopPricingProfile, type ShopPrintJob, type ShopProfile, type ShopReportSummary, type ShopSubscriptionSummary,
@@ -3660,11 +3661,16 @@ function PrintQueuePage({ jobs, printers, agentDevices, searchQuery, loadingBatc
     finally { refreshRunning.current=false; }
   }
 
+  const hasActivePrintPipeline=jobs.some(job=>["PAID","PRINT_AUTHORIZED","DISPATCHED_TO_AGENT","AGENT_CLAIMED","PRINTING"].includes(job.status));
+
   useEffect(()=>{
     if(!autoRefresh)return;
-    const timer=window.setInterval(()=>void refreshQueue(),Math.max(5,refreshSeconds)*1000);
+    const pollMilliseconds=hasActivePrintPipeline
+      ? Math.min(2500,Math.max(5,refreshSeconds)*1000)
+      : Math.max(5,refreshSeconds)*1000;
+    const timer=window.setInterval(()=>void refreshQueue(),pollMilliseconds);
     return ()=>window.clearInterval(timer);
-  },[autoRefresh,refreshSeconds]);
+  },[autoRefresh,refreshSeconds,hasActivePrintPipeline]);
 
   const reviewableBatchFileStatuses=new Set(["AWAITING_SHOP_APPROVAL","AWAITING_PAYMENT","PAYMENT_REJECTED","REJECTED"]);
   const reviewBatches=Array.from(new Map(jobs.filter(job=>job.batchId&&reviewableBatchFileStatuses.has(job.status)).map(job=>[job.batchId!,job])).keys());
@@ -4826,11 +4832,10 @@ function CustomerLocalConnection({localAgent,onReady,onUnavailable,cloudAssisted
       nativeLocalNetworkPermissionDenied=access==="denied";
     }
 
-    let validEndpointCount=0;
-    for(const value of localAgent.endpoints.slice(0,8)) {
-      let endpoint:URL;
+    const validEndpoints:URL[]=[];
+    for(const value of orderLocalAgentEndpoints(localAgent.agentDeviceId, localAgent.endpoints).slice(0,8)) {
       try {
-        endpoint=new URL(value);
+        const endpoint=new URL(value);
         if(endpoint.protocol!=="http:" ||
            endpoint.port!=="17842" ||
            endpoint.username!=="" ||
@@ -4839,84 +4844,109 @@ function CustomerLocalConnection({localAgent,onReady,onUnavailable,cloudAssisted
            endpoint.search!=="" ||
            endpoint.hash!=="" ||
            !isPrivateIpv4Hostname(endpoint.hostname))continue;
+        validEndpoints.push(endpoint);
       } catch {
         continue;
       }
+    }
+    const validEndpointCount=validEndpoints.length;
+    type LocalProbeStatus={
+      agentDeviceId?:string;
+      protocolVersion?:number;
+      status?:string;
+      localUploadReady?:boolean;
+      readiness?: {
+        queueInitialized?:boolean;
+        printWorkerRunning?:boolean;
+        heartbeatFresh?:boolean;
+        printerInventoryFresh?:boolean;
+        discoveredPrinterCount?:number;
+        localUploadReady?:boolean;
+      };
+    };
+    type LocalProbeOutcome =
+      | {kind:"ready";origin:string;status:LocalProbeStatus}
+      | {kind:"recovering";origin:string;status:LocalProbeStatus};
 
-      validEndpointCount++;
-      const controller=new AbortController();
-      const timeout=window.setTimeout(()=>controller.abort(),3500);
+    let probeWinner:LocalProbeOutcome|null=null;
+    const recoveringOutcomes:LocalProbeOutcome[]=[];
+    if(validEndpoints.length>0) {
+      const controllers=validEndpoints.map(()=>new AbortController());
+      const abortAllPending=()=>{
+        controllers.forEach(item=>{try{item.abort();}catch{}});
+      };
+      const timeouts=controllers.map(item=>window.setTimeout(()=>item.abort(),3500));
       try {
-        // Start from the user's click when a browser permission prompt is required.
-        const response=await fetch(`${endpoint.origin}/api/v1/local/status`,{
-          method:"GET",
-          mode:"cors",
-          cache:"no-store",
-          credentials:"omit",
-          signal:controller.signal,
-          targetAddressSpace:"local"
-        } as RequestInit & {targetAddressSpace:"local"});
-        if(generation!==checkGeneration.current)return;
-        if(!response.ok)continue;
-
-        const status=await response.json() as {
-          agentDeviceId?:string;
-          protocolVersion?:number;
-          status?:string;
-          localUploadReady?:boolean;
-          readiness?: {
-            queueInitialized?:boolean;
-            printWorkerRunning?:boolean;
-            heartbeatFresh?:boolean;
-            printerInventoryFresh?:boolean;
-            discoveredPrinterCount?:number;
-            localUploadReady?:boolean;
-          };
-        };
-        if(generation!==checkGeneration.current)return;
-        if(status.agentDeviceId===localAgent.agentDeviceId &&
-           status.protocolVersion===1 &&
-           status.status==="LOCAL_ENDPOINT_READY") {
-          if(!status.readiness) {
-            // Existing installed Agents do not yet publish the detailed readiness
-            // payload. Keep their working local route available; the ticket API
-            // and Agent must still validate the assigned printer and queue.
-            setCheckStatus("unverified");
-            onReady(true);
-            setMessage("This shop computer is reachable, but its Agent has not reported detailed queue health yet. SmartPrint will verify the assigned printer and upload with the shop before confirming the file.");
-            return;
+        const probePromises=validEndpoints.map(async (endpoint,index)=>{
+          try {
+            const response=await fetch(`${endpoint.origin}/api/v1/local/status`,{
+              method:"GET",
+              mode:"cors",
+              cache:"no-store",
+              credentials:"omit",
+              signal:controllers[index].signal,
+              targetAddressSpace:"local"
+            } as RequestInit & {targetAddressSpace:"local"});
+            if(!response.ok)throw new Error("Local endpoint probe rejected");
+            const status=await response.json() as LocalProbeStatus;
+            if(status.agentDeviceId!==localAgent.agentDeviceId ||
+               status.protocolVersion!==1 ||
+               status.status!=="LOCAL_ENDPOINT_READY") {
+              throw new Error("Local endpoint identity mismatch");
+            }
+            if(!status.readiness || (status.localUploadReady===true && status.readiness.localUploadReady===true)) {
+              abortAllPending();
+              return {kind:"ready",origin:endpoint.origin,status} as LocalProbeOutcome;
+            }
+            recoveringOutcomes.push({kind:"recovering",origin:endpoint.origin,status});
+            throw new Error("Local endpoint recovering");
+          } finally {
+            window.clearTimeout(timeouts[index]);
           }
-          if(status.localUploadReady!==true || status.readiness?.localUploadReady!==true) {
-            setCheckStatus("recovering");
-            onReady(false);
-            const readiness=status.readiness;
-            const agentHeartbeatOffline=readiness?.heartbeatFresh!==true;
-            if(cloudAssistedPrintingEnabled||agentHeartbeatOffline)onUnavailable();
-            const blockers=[
-              readiness?.queueInitialized!==true?"protected document queue is not ready":null,
-              readiness?.printWorkerRunning!==true?"print worker is not running":null,
-              readiness?.heartbeatFresh!==true?"cloud heartbeat is not fresh":null,
-              readiness?.printerInventoryFresh!==true?"printer inventory is not fresh":null
-            ].filter((value):value is string=>value!==null);
-            const detail=blockers.length?blockers.join(", "):"the Agent has not reported full pipeline readiness";
-            setMessage("The shop computer is reachable, but local printing is recovering ("+detail+"). "+
-              (cloudAssistedPrintingEnabled
-                ? "Choose Cloud-assisted upload while the shop operator restores the local print pipeline."
-                : agentHeartbeatOffline
-                  ? "The Agent cloud heartbeat is offline. Choose Secure queue · HTTPS to save this request while the shop reconnects."
-                  : "Ask the shop operator to restore the protected local queue, then check again."));
-            return;
-          }
-          setCheckStatus("connected");
-          onReady(true);
-          setMessage(nativeAppMode ? "Shop connection ready. Local uploads to the shop computer use authenticated QSP2 encryption." : "This phone can reach the shop computer. Local uploads to the shop computer use authenticated QSP2 encryption; Private Printing also keeps source files off cloud storage.");
-          return;
-        }
-      } catch {
-        // Continue across the Agent's advertised private addresses.
+        });
+        probeWinner=await Promise.any(probePromises).catch(()=>null);
       } finally {
-        window.clearTimeout(timeout);
+        timeouts.forEach(timer=>window.clearTimeout(timer));
+        abortAllPending();
       }
+    }
+
+    if(generation!==checkGeneration.current)return;
+    const resolvedOutcome=probeWinner??recoveringOutcomes[0]??null;
+    if(resolvedOutcome) {
+      rememberVerifiedLocalEndpoint(localAgent.agentDeviceId, resolvedOutcome.origin);
+      const status=resolvedOutcome.status;
+      if(!status.readiness) {
+        setCheckStatus("unverified");
+        onReady(true);
+        setMessage("This shop computer is reachable, but its Agent has not reported detailed queue health yet. SmartPrint will verify the assigned printer and upload with the shop before confirming the file.");
+        return;
+      }
+      if(status.localUploadReady!==true || status.readiness?.localUploadReady!==true) {
+        setCheckStatus("recovering");
+        onReady(false);
+        const readiness=status.readiness;
+        const agentHeartbeatOffline=readiness?.heartbeatFresh!==true;
+        if(cloudAssistedPrintingEnabled||agentHeartbeatOffline)onUnavailable();
+        const blockers=[
+          readiness?.queueInitialized!==true?"protected document queue is not ready":null,
+          readiness?.printWorkerRunning!==true?"print worker is not running":null,
+          readiness?.heartbeatFresh!==true?"cloud heartbeat is not fresh":null,
+          readiness?.printerInventoryFresh!==true?"printer inventory is not fresh":null
+        ].filter((value):value is string=>value!==null);
+        const detail=blockers.length?blockers.join(", "):"the Agent has not reported full pipeline readiness";
+        setMessage("The shop computer is reachable, but local printing is recovering ("+detail+"). "+
+          (cloudAssistedPrintingEnabled
+            ? "Choose Cloud-assisted upload while the shop operator restores the local print pipeline."
+            : agentHeartbeatOffline
+              ? "The Agent cloud heartbeat is offline. Choose Secure queue · HTTPS to save this request while the shop reconnects."
+              : "Ask the shop operator to restore the protected local queue, then check again."));
+        return;
+      }
+      setCheckStatus("connected");
+      onReady(true);
+      setMessage(nativeAppMode ? "Shop connection ready. Local uploads to the shop computer use authenticated QSP2 encryption." : "This phone can reach the shop computer. Local uploads to the shop computer use authenticated QSP2 encryption; Private Printing also keeps source files off cloud storage.");
+      return;
     }
 
     if(generation!==checkGeneration.current)return;
@@ -6028,7 +6058,16 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
         message:"Waiting for an available upload slot"
       }))
     });
-    const updateFileProgress=(index:number,patch:Partial<CustomerUploadFileProgress>)=>{
+    const lastProgressFlushByIndex=new Map<number,number>();
+    const updateFileProgress=(index:number,patch:Partial<CustomerUploadFileProgress>,force=true)=>{
+      if(!force) {
+        const now=Date.now();
+        const previousFlush=lastProgressFlushByIndex.get(index)??0;
+        if(now-previousFlush<90)return;
+        lastProgressFlushByIndex.set(index,now);
+      } else {
+        lastProgressFlushByIndex.set(index,Date.now());
+      }
       setUploadProgress(current=>{
         if(!current||!current.files[index])return current;
         const next=[...current.files];
@@ -6050,9 +6089,10 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
           totalBytes:progress.totalBytes,
           status:"WAITING_FOR_SHOP",
           message:t("Encrypted file received; waiting for shop confirmation")
-        });
+        },true);
         return;
       }
+      const isCompleteBytes=progress.totalBytes>0&&progress.bytesSent>=progress.totalBytes;
       updateFileProgress(index,{
         bytesSent:progress.bytesSent,
         totalBytes:progress.totalBytes,
@@ -6060,7 +6100,7 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
         message:progress.stage==="STREAMING_ENCRYPTED"
           ?"Encrypting and streaming authenticated records"
           :"Transferring file bytes"
-      });
+      },isCompleteBytes);
     };
     const reportPrivateStage=(index:number,stage:string,message:string)=>{
       const status=stage==="WAITING_FOR_AGENT"

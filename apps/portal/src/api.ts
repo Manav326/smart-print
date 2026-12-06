@@ -1703,7 +1703,11 @@ export async function uploadCustomerDocument(
   return uploaded;
 }
 
+import { orderLocalAgentEndpoints, rememberVerifiedLocalEndpoint } from "./local-endpoint-order";
+
 type CustomerLocalAgentApi = { agentDeviceId: string; endpoints: string[]; documentEncryptionPublicKey?: string | null };
+
+export { orderLocalAgentEndpoints, rememberVerifiedLocalEndpoint };
 
 function customerLocalUploadAttemptStorageKeys(sessionToken: string, file: File, batchId?: string) {
   const legacyKey = customerUploadAttemptStorageKey(sessionToken, file) + ".local";
@@ -2358,7 +2362,8 @@ export async function uploadCustomerDocumentLocally(
     form.append("file", file, file.name);
   }
   if (localAgent && ticket.agentDeviceId === localAgent.agentDeviceId && (!privatePrinting || localNetworkReady)) {
-    for (const value of localAgent.endpoints.slice(0, privatePrinting ? 3 : 8)) {
+    const orderedEndpoints = orderLocalAgentEndpoints(localAgent.agentDeviceId, localAgent.endpoints);
+    for (const value of orderedEndpoints.slice(0, privatePrinting ? 3 : 8)) {
     // Never fall back to plaintext on the local HTTP endpoint. If this Agent
     // has no published encryption key, continue through the existing HTTPS path.
     if (!privatePrinting && !privateUpload) break;
@@ -2434,6 +2439,7 @@ export async function uploadCustomerDocumentLocally(
         uploaded.document = { ...uploaded.document, originalFileName: "Private document" };
       }
       if (!uploaded?.job?.id || !uploaded?.document?.id) continue;
+      rememberVerifiedLocalEndpoint(localAgent.agentDeviceId, endpoint.origin);
       if(privatePrinting) {
         onStage?.("READY","The shop computer authenticated, validated and secured the file in its local print queue");
       }
@@ -2901,7 +2907,7 @@ export async function downloadShopDocument(
   // The Windows app is running on the paired shop computer itself. Prefer
   // loopback so preview does not depend on Wi-Fi routing or firewall hairpinning.
   // Browser clients continue to use only server-advertised private LAN endpoints.
-  const endpointValues = getLocalPreviewEndpointCandidates(isDesktopApp(), source.endpoints);
+  const endpointValues = orderLocalAgentEndpoints(undefined, getLocalPreviewEndpointCandidates(isDesktopApp(), source.endpoints));
   for (const value of endpointValues.slice(0, 8)) {
     const endpoint = isPrivateLocalPreviewEndpoint(value, isDesktopApp());
     if (!endpoint) continue;
@@ -2920,7 +2926,10 @@ export async function downloadShopDocument(
           targetAddressSpace: "local"
         } as RequestInit & { targetAddressSpace: "local" }
       );
-      if (response.ok) return await response.blob();
+      if (response.ok) {
+        rememberVerifiedLocalEndpoint(undefined, endpoint.origin);
+        return await response.blob();
+      }
 
       const raw = await response.text();
       let detail = "";
@@ -2992,7 +3001,7 @@ export async function replaceShopPhotoDocumentLocally(
   if (editorSettingsJson) form.append("editorSettingsJson", editorSettingsJson);
 
   let lastError: Error | null = null;
-  for (const value of grant.endpoints.slice(0, 8)) {
+  for (const value of orderLocalAgentEndpoints(undefined, grant.endpoints).slice(0, 8)) {
     const endpoint = isPrivateLocalPreviewEndpoint(value);
     if (!endpoint) continue;
     const controller = new AbortController();
@@ -3011,7 +3020,9 @@ export async function replaceShopPhotoDocumentLocally(
           targetAddressSpace: "local"
         } as RequestInit & { targetAddressSpace: "local" }
       );
-      if (response.ok) return await response.json() as {
+      if (response.ok) {
+        rememberVerifiedLocalEndpoint(undefined, endpoint.origin);
+        return await response.json() as {
         jobId: string;
         originalFileName: string;
         mediaType: string;
