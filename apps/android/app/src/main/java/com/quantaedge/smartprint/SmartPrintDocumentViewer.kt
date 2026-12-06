@@ -197,7 +197,7 @@ class SmartPrintDocumentViewer(
             addView(pageCounter, LinearLayout.LayoutParams(-1, dp(30)))
         }
 
-        stage.setBackgroundColor(Color.rgb(24, 26, 36))
+        stage.setBackgroundColor(getColor(R.color.qp_viewer_stage))
         stage.addView(pageImage, FrameLayout.LayoutParams(-1, -1))
         stage.addView(feedback, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -850,7 +850,7 @@ class SmartPrintDocumentViewer(
             val preview = ImageView(context).apply {
                 setImageBitmap(thumbnail.bitmap)
                 scaleType = if (isPdf) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(if (isPdf) Color.WHITE else Color.rgb(38, 40, 52))
+                setBackgroundColor(if (isPdf) Color.WHITE else getColor(R.color.qp_viewer_stage))
                 contentDescription = if (isPdf) {
                     "Page ${thumbnail.index + 1} thumbnail"
                 } else {

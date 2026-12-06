@@ -194,7 +194,7 @@ test("web shell keeps navigation, header and workspace independently usable at d
 });
 
 test("theme-color metadata exists before the first-paint preference script", () => {
-  for (const path of ["../index.html", "../../desktop/index.html"]) {
+  for (const path of ["../index.html", "../photo-studio-offline.html", "../../desktop/index.html"]) {
     const source = read(path);
     const meta = source.indexOf('<meta name="theme-color"');
     const script = source.indexOf("<script>");
@@ -1084,4 +1084,28 @@ test("shop owners can only select online ready printer queues and new printers r
   assert.equal((api.match(/var partiallyCompletedBatchJobNumber/g) ?? []).length, 2,
     "Both replacement and ordinary deselection must protect partially completed batches.");
   assert.equal((api.match(/code = "printer_batch_output_locked"/g) ?? []).length, 2);
+});
+
+test("Android shell and offline Photo Studio keep uniform dark and light surfaces without mixed cards", () => {
+  const css = read("../src/styles.css");
+  const entry = read("../src/PrivatePhotoStudioEntry.tsx");
+  const nightColors = read("../../android/app/src/main/res/values-night/colors.xml");
+  const lightColors = read("../../android/app/src/main/res/values/colors.xml");
+  const mainActivity = read("../../android/app/src/main/java/com/quantaedge/smartprint/MainActivity.kt");
+
+  assert.match(css, /\.private-photo-studio-entry\.dark,\s*html\[data-theme="dark"\] \.private-photo-studio-entry\s*\{[^}]*--surface:\s*#0c0f16[^}]*--card:\s*#141a25/s);
+  assert.match(css, /html\[data-theme="dark"\] \.customer-entry\.smartprint-native \.customer-entry-card\s*\{\s*background:\s*transparent;/s);
+  assert.match(entry, /var\(--accent-button,/);
+  assert.match(entry, /var\(--danger,/);
+
+  assert.match(nightColors, /qp_hero_start.*#1F2947/);
+  assert.match(nightColors, /qp_shop_action_surface.*#1E273B/);
+  assert.match(nightColors, /qp_button_secondary.*#1E273B/);
+  assert.match(lightColors, /qp_button_secondary.*#FFFFFF/);
+  assert.doesNotMatch(nightColors, /qp_hero_start.*#EFF8FF/);
+  assert.doesNotMatch(nightColors, /qp_shop_action_surface.*#F1F4FA/);
+
+  assert.match(mainActivity, /SmartPrintThemeWebBootstrap\.syncFromNativeScript\(\)/);
+  assert.match(mainActivity, /isOfflinePhotoStudioPageUrl\(url\)/);
+  assert.match(mainActivity, /qp_button_secondary/);
 });

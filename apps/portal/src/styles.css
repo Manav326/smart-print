@@ -1182,16 +1182,20 @@ html[data-theme="dark"] .customer-private-purge-complete{background:#18372d;bord
 }
   html[data-theme="dark"] .customer-entry.smartprint-native {
     --native-bg:#0c0f16;
-    --native-surface:#141A25;
-    --native-surface-2:#302B54;
-    --native-border:rgba(156,175,201,.24);
+    --native-surface:#151c29;
+    --native-surface-2:#2b2454;
+    --native-border:#2f3c54;
     --native-text:#f0f3fa;
-    --native-muted:#aab4c8;
-    --native-accent:#9b8cff;
-    --native-accent-text:#17152a;
-    
+    --native-muted:#9ca9be;
+    --native-accent:#9d8eff;
+    --native-accent-text:#141028;
+    background:var(--native-bg);
+    color:var(--native-text);
   }
-  html[data-theme="dark"] .customer-entry.smartprint-native .customer-entry-card,
+  html[data-theme="dark"] .customer-entry.smartprint-native .customer-entry-card {
+    background:transparent;
+    color:var(--native-text);
+  }
   html[data-theme="dark"] .customer-entry.smartprint-native .customer-upload-zone,
   html[data-theme="dark"] .customer-entry.smartprint-native .customer-upload-mode:not(.selected),
   html[data-theme="dark"] .customer-entry.smartprint-native .customer-choice,
@@ -5209,4 +5213,31 @@ html[data-theme="dark"] .batch-review-next-step{color:#aab6ca}
   .platform-printer-filters{width:100%;justify-content:stretch}
   .platform-printer-filters button{flex:1}
   .platform-printer-pagination{align-items:flex-start}
+}
+
+/* Private Photo Studio standalone entry: explicit Light and Dark tokens. */
+.private-photo-studio-entry{
+  --surface:#f4f6fa;
+  --card:#ffffff;
+  --border:#d5dce8;
+  --text:#202638;
+  --muted:#556278;
+  --accent:#6247d6;
+  --accent-button:#6247d6;
+  --danger:#b42318;
+  --danger-surface:#fff0f0;
+  color-scheme:light;
+}
+.private-photo-studio-entry.dark,
+html[data-theme="dark"] .private-photo-studio-entry{
+  --surface:#0c0f16;
+  --card:#141a25;
+  --border:#2f3c54;
+  --text:#f0f3fa;
+  --muted:#9ca9be;
+  --accent:#9d8eff;
+  --accent-button:#6e54e8;
+  --danger:#ff8f98;
+  --danger-surface:#331d24;
+  color-scheme:dark;
 }

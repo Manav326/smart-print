@@ -288,7 +288,7 @@ function PrivatePhotoStudioEntry({dark}:{dark:boolean}) {
         onApply={savePreparedSheets}
       />
       {saving&&<div role="status" style={{position:"fixed",inset:0,zIndex:10000,display:"grid",placeItems:"center",background:"rgba(8,16,30,.72)",color:"#fff",fontWeight:700}}>{t("Saving privately…")}</div>}
-      {error&&<div role="alert" style={{position:"fixed",left:16,right:16,bottom:16,zIndex:10001,padding:14,borderRadius:10,background:"#fff0f0",color:"#9a2626",fontSize:13}}>{error}</div>}
+      {error&&<div role="alert" style={{position:"fixed",left:16,right:16,bottom:16,zIndex:10001,padding:14,borderRadius:10,border:"1px solid var(--border,#dbe2ec)",background:"var(--danger-surface,#fff0f0)",color:"var(--danger,#9a2626)",fontSize:13}}>{error}</div>}
     </>;
   }
 
@@ -306,7 +306,7 @@ function PrivatePhotoStudioEntry({dark}:{dark:boolean}) {
       <section style={{padding:17,border:"1px solid var(--border,#dbe2ec)",borderRadius:16,background:"var(--card,#fff)",marginBottom:18,boxShadow:"0 8px 24px rgba(20,38,66,.05)"}}>
         <div style={{fontSize:16,fontWeight:750}}>{t("Prepare one photo")}</div>
         <p style={{fontSize:12,lineHeight:1.5,color:"var(--muted,#64748b)",margin:"5px 0 12px"}}>{t("Choose one original photo. Crop and enhance it, then set the number of copies and photos per A4 sheet in the editor. Your original and finished sheet remain encrypted on this device.")}</p>
-        <label htmlFor="private-photo-source" style={{display:"inline-flex",alignItems:"center",gap:8,padding:"11px 15px",borderRadius:10,background:"var(--accent,#4f5fc4)",color:"#fff",fontSize:13,fontWeight:750,cursor:"pointer"}}>
+        <label htmlFor="private-photo-source" style={{display:"inline-flex",alignItems:"center",gap:8,padding:"11px 15px",borderRadius:10,background:"var(--accent-button,#6247d6)",color:"#fff",fontSize:13,fontWeight:750,cursor:"pointer"}}>
           {t("Choose one photo")}
           <input key={inputKey} id="private-photo-source" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onChange={chooseSource} style={{position:"absolute",width:1,height:1,opacity:0,pointerEvents:"none"}}/>
         </label>
@@ -335,13 +335,13 @@ function PrivatePhotoStudioEntry({dark}:{dark:boolean}) {
               <span style={{fontSize:11,color:"var(--muted,#64748b)"}}>{t(photoSizeLabel(document.sizeCode))} · {t("{count} photos · {perPage} per A4 sheet",{count:document.photoCount,perPage:document.photosPerPage})}</span>
               <span style={{fontSize:11,color:"var(--muted,#64748b)"}}>{document.pageCount} A4 {t(document.pageCount===1?"page":"pages")} · {document.resolutionDpi||300} DPI</span>
               <div style={{display:"flex",alignItems:"center",gap:8,marginTop:"auto",flexWrap:"wrap"}}>
-                <button type="button" onClick={()=>openPreview(document)} style={{padding:"7px 12px",borderRadius:8,border:0,background:"var(--accent,#4f5fc4)",color:"#fff",fontSize:12,fontWeight:750}}>{t("View")}</button>
+                <button type="button" onClick={()=>openPreview(document)} style={{padding:"7px 12px",borderRadius:8,border:0,background:"var(--accent-button,#6247d6)",color:"#fff",fontSize:12,fontWeight:750}}>{t("View")}</button>
                 <button type="button" aria-label={t("More actions for {name}", { name: document.title })} aria-expanded={menuDocumentId===document.id} onClick={()=>setMenuDocumentId(value=>value===document.id?null:document.id)} style={{width:34,height:32,borderRadius:8,border:"1px solid var(--border,#dbe2ec)",background:"transparent",color:"inherit",fontSize:20,lineHeight:1}}>⋮</button>
               </div>
               {menuDocumentId===document.id&&<div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
                 <button type="button" onClick={()=>beginEdit(document)} style={actionStyle}>{t("Edit")}</button>
                 <button type="button" onClick={()=>beginRename(document)} style={actionStyle}>{t("Rename")}</button>
-                <button type="button" onClick={()=>deleteDocument(document)} style={{...actionStyle,color:"#b42318"}}>{t("Delete")}</button>
+                <button type="button" onClick={()=>deleteDocument(document)} style={{...actionStyle,color:"var(--danger,#b42318)"}}>{t("Delete")}</button>
               </div>}
             </div>
           </article>)}
@@ -350,7 +350,7 @@ function PrivatePhotoStudioEntry({dark}:{dark:boolean}) {
 
       <p style={{fontSize:11,lineHeight:1.5,color:"var(--muted,#64748b)",marginTop:18}}>{t("To print a saved sheet: tap Back to Home, scan the shop's QR code, then select the sheet under Photo Studio private documents in the shop's file picker. The preview carries SmartPrint security and QuantaEdge branding; the actual print sheet is clean.")}</p>
       {status&&<p role="status" style={{fontSize:12,color:"var(--accent,#5366c9)",marginTop:12}}>{t(status)}</p>}
-      {error&&<p role="alert" style={{fontSize:12,color:"#bd3434",marginTop:12}}>{t(error)}</p>}
+      {error&&<p role="alert" style={{fontSize:12,color:"var(--danger,#bd3434)",marginTop:12}}>{t(error)}</p>}
     </section>
 
     {renameTarget&&<div role="presentation" onClick={event=>{if(event.target===event.currentTarget)setRenameTarget(null);}} style={{position:"fixed",inset:0,zIndex:1000,display:"grid",placeItems:"center",padding:18,background:"rgba(10,18,32,.52)"}}>
@@ -359,7 +359,7 @@ function PrivatePhotoStudioEntry({dark}:{dark:boolean}) {
         <input autoFocus maxLength={80} value={renameValue} onChange={event=>setRenameValue(event.target.value)} aria-label={t("Document name")} style={{width:"100%",boxSizing:"border-box",padding:11,borderRadius:8,border:"1px solid var(--border,#c8d1df)",background:"var(--surface,#fff)",color:"inherit"}}/>
         <div style={{display:"flex",justifyContent:"flex-end",gap:8,marginTop:14}}>
           <button type="button" onClick={()=>setRenameTarget(null)} style={actionStyle}>{t("Cancel")}</button>
-          <button type="submit" style={{...actionStyle,background:"var(--accent,#4f5fc4)",color:"#fff",borderColor:"transparent"}}>{t("Save name")}</button>
+          <button type="submit" style={{...actionStyle,background:"var(--accent-button,#6247d6)",color:"#fff",borderColor:"transparent"}}>{t("Save name")}</button>
         </div>
       </form>
     </div>}

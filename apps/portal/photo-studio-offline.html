@@ -6,6 +6,41 @@
   <meta name="theme-color" content="#f4f6fa">
   <meta name="robots" content="noindex,nofollow">
   <title>SmartPrint Photo Studio</title>
+  <script>
+    (() => {
+      const validTheme = value => value === "light" || value === "dark";
+      let localTheme = null;
+      let localUpdatedAt = 0;
+      try {
+        const canonical = localStorage.getItem("smartprint.theme");
+        const legacy = localStorage.getItem("qrtoprint.theme");
+        localTheme = validTheme(canonical) ? canonical : (validTheme(legacy) ? legacy : null);
+        const timestamp = Number(localStorage.getItem("smartprint.theme.updatedAt"));
+        localUpdatedAt = Number.isFinite(timestamp) && timestamp >= 0 ? Math.floor(timestamp) : 0;
+      } catch {}
+      let nativeTheme = null;
+      let nativeUpdatedAt = 0;
+      let nativeExplicit = false;
+      try {
+        const native = window.SmartPrintThemeNative;
+        const candidate = native && native.getTheme();
+        nativeTheme = validTheme(candidate) ? candidate : null;
+        const timestamp = Number(native && native.getThemeUpdatedAt());
+        nativeUpdatedAt = Number.isFinite(timestamp) && timestamp >= 0 ? Math.floor(timestamp) : 0;
+        nativeExplicit = !!(native && native.hasExplicitSelection());
+      } catch {}
+      let theme = "light";
+      if (!localTheme) theme = nativeTheme || "light";
+      else if (!nativeTheme) theme = localTheme;
+      else if (localUpdatedAt > nativeUpdatedAt) theme = localTheme;
+      else if (nativeUpdatedAt > localUpdatedAt) theme = nativeTheme;
+      else theme = nativeExplicit ? nativeTheme : localTheme;
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+      const color = document.querySelector('meta[name="theme-color"]');
+      if (color) color.content = theme === "dark" ? "#0c0f16" : "#f4f6fa";
+    })();
+  </script>
 </head>
 <body>
   <div id="root"></div>
