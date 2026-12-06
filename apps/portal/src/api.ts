@@ -615,6 +615,18 @@ export const signIn = (email: string, password: string) =>
     body: JSON.stringify({ email, password })
   });
 
+export const requestPasswordReset = (email: string, surface: "shop" | "customer" = "shop") =>
+  apiRequest<{ accepted: boolean; emailConfigured: boolean; message: string }>("/api/v1/auth/forgot-password", {
+    method: "POST",
+    body: JSON.stringify({ email, surface })
+  });
+
+export const resetPassword = (email: string, token: string, newPassword: string) =>
+  apiRequest<{ reset: boolean; message: string }>("/api/v1/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ email, token, newPassword })
+  });
+
 export interface GoogleAuthConfiguration {
   configured: boolean;
   clientId: string;

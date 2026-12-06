@@ -86,6 +86,10 @@
 .auth-input input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:#eef1f8;font:10px "DM Sans",sans-serif}.auth-input input::placeholder{color:#68758a}.password-eye{border:0;background:none;color:#7f8ba0;display:grid;place-items:center;cursor:pointer}
 .auth-submit{height:43px;display:flex;align-items:center;justify-content:center;gap:10px;border:0;border-radius:8px;margin-top:4px;background:linear-gradient(100deg,#8370ed,#705ad9);color:white;font:700 10px "DM Sans",sans-serif;cursor:pointer;box-shadow:0 8px 20px rgba(102,82,213,.22);transition:filter .18s,transform .18s}.auth-submit:hover{filter:brightness(1.1);transform:translateY(-1px)}.auth-submit:disabled{opacity:.65;cursor:wait;transform:none}
 .auth-error{padding:9px 10px;border:1px solid rgba(240,117,133,.26);background:rgba(240,117,133,.09);border-radius:7px;color:#ff9da8;font-size:8px;line-height:1.5}
+.auth-success{padding:9px 10px;border:1px solid rgba(88,214,160,.28);background:rgba(88,214,160,.1);border-radius:7px;color:#70d8ad;font-size:8px;line-height:1.5}
+.auth-forgot-row{display:flex;justify-content:flex-end;margin-top:-4px}
+.auth-forgot-link{border:0;background:none;padding:0;color:#b8aaff;font:600 9px "DM Sans",sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.auth-card-footer a{color:#b8aaff;text-decoration:underline;text-underline-offset:2px}
 .trial-note,.auth-secure-note{display:flex;align-items:flex-start;gap:8px;color:#a5b0c1;font-size:8px;line-height:1.55;margin-top:15px}.trial-note svg{color:#70d8ad;flex:0 0 auto}.auth-secure-note svg{color:#9a8aff;flex:0 0 auto}
 .auth-card-footer{border-top:1px solid rgba(255,255,255,.07);padding-top:13px;margin-top:17px;color:#66748a;font-size:7px;line-height:1.5}
 .auth-footer{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:18px clamp(22px,5vw,76px);border-top:1px solid rgba(255,255,255,.06);color:#66748a;font-size:8px;position:relative;z-index:1}
@@ -2006,6 +2010,15 @@ html[data-theme="light"] .auth-error {
   border-color: #e8bbc2;
   background: #fff3f5;
   color: #a52f41;
+}
+html[data-theme="light"] .auth-success {
+  border-color: #b7e2ce;
+  background: #eefaf4;
+  color: #147a56;
+}
+html[data-theme="light"] .auth-forgot-link,
+html[data-theme="light"] .auth-card-footer a {
+  color: #5543bd;
 }
 
 /* Customer station dark surfaces for selection, uploads, folder groups and payment. */

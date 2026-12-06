@@ -781,7 +781,7 @@ test("Android customer PDF previews render automatically and receive native brid
   assert.match(app, /bridge\.addEventListener\("message",onNativePdfPreview\)/);
   assert.match(app, /bridge\.removeEventListener!\("message",onNativePdfPreview\)/);
   assert.doesNotMatch(app, /window\.addEventListener\("message",onNativePdfPreview\)/);
-  assert.match(app, /openCustomerPdfPreview\(file\);\n  \},\[file,nativeAppMode,photoSettingsByFileFingerprint,groupSettings,fileSettings\]\)/);
+  assert.match(app.replaceAll("\r\n", "\n"), /openCustomerPdfPreview\(file\);\n  \},\[file,nativeAppMode,photoSettingsByFileFingerprint,groupSettings,fileSettings\]\)/);
 });
 
 

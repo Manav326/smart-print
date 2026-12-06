@@ -1159,6 +1159,10 @@ jobs:
         id: android_apk_build
         if: ${{ !cancelled() && steps.android_sdk_install.outcome == 'success' }}
         run: gradle --no-daemon --console=plain -p apps/android -PsmartPrintServiceUrl="$SMARTPRINT_PUBLIC_BASE_URL" :app:assembleDebug
+      - name: Verify R8-minified Android release APK build
+        id: android_release_r8_build
+        if: ${{ !cancelled() && steps.android_sdk_install.outcome == 'success' }}
+        run: gradle --no-daemon --console=plain -p apps/android -PsmartPrintServiceUrl="$SMARTPRINT_PUBLIC_BASE_URL" :app:assembleRelease
       - name: Enable KVM for Android emulator
         id: android_kvm
         if: ${{ !cancelled() && steps.android_sdk_install.outcome == 'success' }}

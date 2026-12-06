@@ -69,11 +69,12 @@ builder.Services
         options.Password.RequireNonAlphanumeric = true;
         options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-        options.SignIn.RequireConfirmedEmail = false;
+        options.SignIn.RequireConfirmedEmail = builder.Configuration.GetValue<bool>("Authentication:RequireConfirmedEmail");
     })
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<SmartPrintDbContext>()
-    .AddSignInManager();
+    .AddSignInManager()
+    .AddDefaultTokenProviders();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -98,9 +99,11 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(PlatformAdminAuthorization.PolicyName, policy =>
         policy.RequireAssertion(context => PlatformAdminAuthorization.IsPlatformAdmin(context.User)));
 });
+builder.Services.Configure<ForwardedHeadersOptions>(ProxyAndRateLimitRules.ConfigureForwardedHeaders);
 builder.Services.AddScoped<TokenIssuer>();
 builder.Services.AddSingleton<GoogleIdentityService>();
 builder.Services.AddSingleton<GoogleLoginNonceStore>();
+builder.Services.AddSingleton<TransactionalEmailService>();
 builder.Services.AddScoped<TenantEntitlementService>();
 builder.Services.AddHttpClient<SubscriptionRazorpayService>();
 builder.Services.AddSingleton<DocumentStorage>();
@@ -171,6 +174,7 @@ if (bootstrapPlatformAdmin)
     return;
 }
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseCors("web");
 app.UseRateLimiter();
@@ -631,6 +635,7 @@ platform.MapGet("/tenants/{tenantId:guid}/status-history", async (
 
 var auth = app.MapGroup("/api/v1/auth").RequireRateLimiting("authentication");
 auth.MapGoogleAuthEndpoints();
+auth.MapAccountRecoveryEndpoints();
 auth.MapPost("/register-shop", async (
     RegisterShopRequest request,
     UserManager<AppUser> userManager,
@@ -14411,10 +14416,10 @@ static async Task<bool> IsPrivatePrintingOutputQueueReadyAsync(
 }
 
 static string GetRateLimitPartitionKey(HttpContext context) =>
-    context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    ProxyAndRateLimitRules.GetClientIpPartitionKey(context);
 
 static string GetSessionRateLimitPartitionKey(HttpContext context) =>
-    GetRateLimitPartitionKey(context);
+    ProxyAndRateLimitRules.GetSessionOrIpPartitionKey(context);
 
 static async Task<(bool Allowed, DateTimeOffset? SuspendedAtUtc)> GetAgentClaimAccessAsync(
     Guid tenantId,
