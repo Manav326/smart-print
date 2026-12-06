@@ -9,7 +9,8 @@
     *;
 }
 
-# PdfBox-Android references optional desktop Java/BouncyCastle classes that are unused on Android.
+# PdfBox-Android references optional desktop Java/BouncyCastle/JP2000 classes that are unused on Android.
+-dontwarn com.gemalto.jp2.**
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 -dontwarn org.apache.commons.logging.**

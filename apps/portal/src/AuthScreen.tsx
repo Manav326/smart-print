@@ -1,6 +1,6 @@
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Printer, ShieldCheck, Sparkles, Store, UserRound } from "lucide-react";
-import { isPlatformAdminSession, registerShop, requestPasswordReset, resetPassword, signIn, storeTokens, type AuthTokens } from "./api";
+import { confirmEmail, isPlatformAdminSession, registerShop, requestPasswordReset, resetPassword, signIn, storeTokens, type AuthTokens } from "./api";
 import { isDesktopApp } from "./desktop-bridge";
 import ThemeToggleButton from "./ThemeToggleButton";
 import BrandLockup from "./BrandLockup";
@@ -32,6 +32,26 @@ export default function AuthScreen({ onAuthenticated, dark, onToggleTheme }: { o
   const [email, setEmail] = useState(resetEmailFromUrl);
   const [password, setPassword] = useState("");
   const [resetToken, setResetToken] = useState(resetTokenFromUrl);
+
+  useEffect(() => {
+    if (queryMode !== "confirm-email" || !resetEmailFromUrl || !resetTokenFromUrl) return;
+    let active = true;
+    setBusy(true);
+    setError("");
+    void confirmEmail(resetEmailFromUrl, resetTokenFromUrl)
+      .then(result => {
+        if (!active) return;
+        setNotice(t(result.message));
+      })
+      .catch(exception => {
+        if (!active) return;
+        setError(exception instanceof Error ? t(exception.message) : t("This email confirmation link is invalid or has expired."));
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => { active = false; };
+  }, [queryMode, resetEmailFromUrl, resetTokenFromUrl]);
 
   const authenticateWithGoogle = useCallback(async (tokens: AuthTokens) => {
     if (isPlatformAdminSession(tokens)) {

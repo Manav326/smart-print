@@ -41,13 +41,7 @@ public static class AccountRecoveryEndpoints
                 if (user is not null)
                 {
                     var claims = await userManager.GetClaimsAsync(user);
-                    var isPlatformAdmin = PlatformAdminAuthorization.IsPlatformAdmin(user.TenantId, claims);
-                    var isCustomer = CustomerIdentity.IsCustomer(user, claims);
-                    var surfaceMatches = surface == "shop"
-                        ? user.TenantId is not null && !isPlatformAdmin
-                        : isCustomer && !isPlatformAdmin;
-
-                    if (surfaceMatches)
+                    if (AccountRecoveryRules.CanServePublicRecovery(surface, user, claims))
                     {
                         var rawToken = await userManager.GeneratePasswordResetTokenAsync(user);
                         var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(rawToken));
@@ -218,10 +212,74 @@ public static class AccountRecoveryEndpoints
             return Results.Ok(new { confirmed = true, message = "Your email address has been verified." });
         }).AllowAnonymous();
 
+        auth.MapPost("/resend-confirmation", async (
+            ForgotPasswordRequest request,
+            UserManager<AppUser> userManager,
+            TransactionalEmailService emailService,
+            IConfiguration configuration,
+            HttpContext httpContext,
+            CancellationToken ct) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var email = request.Email?.Trim() ?? string.Empty;
+            var surface = string.IsNullOrWhiteSpace(request.Surface) ? "shop" : request.Surface.Trim().ToLowerInvariant();
+            if (string.IsNullOrWhiteSpace(email) || email.Length > 256 || !MailAddress.TryCreate(email, out _) ||
+                surface is not ("shop" or "customer"))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["email"] = ["Enter a valid email address."]
+                });
+            }
+
+            if (emailService.IsConfigured)
+            {
+                var user = await userManager.FindByEmailAsync(email);
+                if (user is not null && !user.EmailConfirmed)
+                {
+                    var claims = await userManager.GetClaimsAsync(user);
+                    if (AccountRecoveryRules.CanServePublicRecovery(surface, user, claims))
+                    {
+                        await TrySendConfirmationEmailAsync(
+                            user, surface, userManager, emailService, configuration, httpContext, ct);
+                    }
+                }
+            }
+
+            return Results.Ok(new
+            {
+                accepted = true,
+                emailConfigured = emailService.IsConfigured,
+                message = "If an unverified account exists for that email address, a verification email has been sent."
+            });
+        }).AllowAnonymous();
+
         return auth;
     }
 
-    private static string ResolvePublicOrigin(IConfiguration configuration, HttpContext context)
+    public static async Task TrySendConfirmationEmailAsync(
+        AppUser user,
+        string surface,
+        UserManager<AppUser> userManager,
+        TransactionalEmailService emailService,
+        IConfiguration configuration,
+        HttpContext? httpContext,
+        CancellationToken ct)
+    {
+        if (!emailService.IsConfigured || user.EmailConfirmed || string.IsNullOrWhiteSpace(user.Email))
+        {
+            return;
+        }
+
+        var rawToken = await userManager.GenerateEmailConfirmationTokenAsync(user);
+        var encodedToken = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(rawToken));
+        var origin = ResolvePublicOrigin(configuration, httpContext);
+        var targetPath = surface == "shop" ? "/shop" : "/account-deletion/";
+        var confirmUrl = $"{origin}{targetPath}?mode=confirm-email&email={Uri.EscapeDataString(user.Email)}&token={Uri.EscapeDataString(encodedToken)}";
+        await emailService.TrySendEmailConfirmationAsync(user.Email, user.DisplayName, confirmUrl, ct);
+    }
+
+    public static string ResolvePublicOrigin(IConfiguration configuration, HttpContext? context)
     {
         var configured = configuration["PublicPortal:BaseUrl"]?.Trim().TrimEnd('/');
         if (!string.IsNullOrWhiteSpace(configured) && Uri.TryCreate(configured, UriKind.Absolute, out var uri))
@@ -229,7 +287,38 @@ public static class AccountRecoveryEndpoints
             return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
         }
 
-        return $"{context.Request.Scheme}://{context.Request.Host}".TrimEnd('/');
+        if (context is not null)
+        {
+            return $"{context.Request.Scheme}://{context.Request.Host}".TrimEnd('/');
+        }
+
+        return "https://smartprint.quantaedge.in";
+    }
+}
+
+public static class AccountRecoveryRules
+{
+    public static bool CanServePublicRecovery(
+        string surface,
+        AppUser user,
+        IEnumerable<System.Security.Claims.Claim> claims)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        ArgumentNullException.ThrowIfNull(claims);
+        var claimList = claims as IReadOnlyCollection<System.Security.Claims.Claim> ?? claims.ToArray();
+        var isPlatformAdmin = PlatformAdminAuthorization.IsPlatformAdmin(user.TenantId, claimList);
+        if (isPlatformAdmin)
+        {
+            return false;
+        }
+
+        var isCustomer = CustomerIdentity.IsCustomer(user, claimList);
+        return surface switch
+        {
+            "shop" => user.TenantId is not null,
+            "customer" => isCustomer,
+            _ => false
+        };
     }
 }
 

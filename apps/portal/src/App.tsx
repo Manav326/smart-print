@@ -4909,7 +4909,7 @@ function CustomerLocalConnection({localAgent,onReady,onUnavailable,cloudAssisted
           }
           setCheckStatus("connected");
           onReady(true);
-          setMessage(nativeAppMode ? "Shop connection ready. Standard local uploads use HTTP; Private Printing encrypts document contents end-to-end." : "This phone can reach the shop computer. Standard local uploads use HTTP and are not encrypted in transit; Private Printing encrypts document contents end-to-end.");
+          setMessage(nativeAppMode ? "Shop connection ready. Local uploads to the shop computer use authenticated QSP2 encryption." : "This phone can reach the shop computer. Local uploads to the shop computer use authenticated QSP2 encryption; Private Printing also keeps source files off cloud storage.");
           return;
         }
       } catch {

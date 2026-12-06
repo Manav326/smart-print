@@ -31,5 +31,25 @@ test("public launch legal pages, links, and branding hygiene are present", () =>
   assert.match(authScreen, /href="\/terms-of-service\/"/);
   assert.match(authScreen, /href="\/privacy-policy\/"/);
   assert.match(authScreen, /auth\.forgotPassword/);
+  assert.match(authScreen, /requestPasswordReset/);
+  assert.match(authScreen, /resetPassword/);
+  assert.match(authScreen, /confirmEmail/);
   assert.match(landing, /href="\/terms-of-service\/"/);
+
+  const app = read("../src/App.tsx");
+  assert.doesNotMatch(app, /Standard local uploads use HTTP and are not encrypted in transit/);
+  assert.match(app, /Local uploads to the shop computer use authenticated QSP2 encryption/);
+
+  const apiCsproj = read("../../../src/SmartPrint.Api/SmartPrint.Api.csproj");
+  assert.match(apiCsproj, /PackageReference Include="MailKit" Version="5\.0\.0"/);
+
+  const recoveryEndpoints = read("../../../src/SmartPrint.Api/Endpoints/AccountRecoveryEndpoints.cs");
+  assert.match(recoveryEndpoints, /MapPost\("\/forgot-password"/);
+  assert.match(recoveryEndpoints, /MapPost\("\/reset-password"/);
+  assert.match(recoveryEndpoints, /MapPost\("\/confirm-email"/);
+  assert.match(recoveryEndpoints, /MapPost\("\/resend-confirmation"/);
+
+  const proguardRules = read("../../android/app/proguard-rules.pro");
+  assert.match(proguardRules, /-dontwarn com\.gemalto\.jp2\.\*\*/);
+  assert.match(proguardRules, /@android\.webkit\.JavascriptInterface/);
 });

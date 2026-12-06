@@ -641,6 +641,9 @@ auth.MapPost("/register-shop", async (
     UserManager<AppUser> userManager,
     SmartPrintDbContext db,
     TokenIssuer tokenIssuer,
+    TransactionalEmailService emailService,
+    IConfiguration configuration,
+    HttpContext httpContext,
     CancellationToken ct) =>
 {
     var businessName = request.BusinessName?.Trim();
@@ -749,6 +752,12 @@ auth.MapPost("/register-shop", async (
     await db.SaveChangesAsync(ct);
     await transaction.CommitAsync(ct);
 
+    if (emailService.IsConfigured)
+    {
+        await AccountRecoveryEndpoints.TrySendConfirmationEmailAsync(
+            user, "shop", userManager, emailService, configuration, httpContext, ct);
+    }
+
     var response = new RegisterShopResponse(
         tenant.Id,
         tenant.Slug,
@@ -763,6 +772,9 @@ auth.MapPost("/register-customer", async (
     UserManager<AppUser> userManager,
     SmartPrintDbContext db,
     TokenIssuer tokenIssuer,
+    TransactionalEmailService emailService,
+    IConfiguration configuration,
+    HttpContext httpContext,
     CancellationToken ct) =>
 {
     var displayName = request.DisplayName?.Trim();
@@ -818,6 +830,11 @@ auth.MapPost("/register-customer", async (
         ExpiresUtc = now.AddDays(30)
     });
     await db.SaveChangesAsync(ct);
+    if (emailService.IsConfigured)
+    {
+        await AccountRecoveryEndpoints.TrySendConfirmationEmailAsync(
+            user, "customer", userManager, emailService, configuration, httpContext, ct);
+    }
     return Results.Created("/api/v1/customer/me",
         new TokenResponse("Bearer", tokens.AccessToken, tokens.RefreshToken, tokens.AccessTokenExpiresUtc));
 }).AllowAnonymous();

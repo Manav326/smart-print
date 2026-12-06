@@ -627,6 +627,18 @@ export const resetPassword = (email: string, token: string, newPassword: string)
     body: JSON.stringify({ email, token, newPassword })
   });
 
+export const confirmEmail = (email: string, token: string) =>
+  apiRequest<{ confirmed: boolean; message: string }>("/api/v1/auth/confirm-email", {
+    method: "POST",
+    body: JSON.stringify({ email, token })
+  });
+
+export const resendEmailConfirmation = (email: string, surface: "shop" | "customer" = "shop") =>
+  apiRequest<{ accepted: boolean; emailConfigured: boolean; message: string }>("/api/v1/auth/resend-confirmation", {
+    method: "POST",
+    body: JSON.stringify({ email, surface })
+  });
+
 export interface GoogleAuthConfiguration {
   configured: boolean;
   clientId: string;

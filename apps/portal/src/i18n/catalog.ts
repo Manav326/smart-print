@@ -2703,6 +2703,9 @@ const screenTextCatalogs: Record<UiLocale, Record<string, string>> = {
     "Your password has been updated. Sign in with your new password.": "आपका पासवर्ड अपडेट हो गया है। अपने नए पासवर्ड से साइन इन करें।",
     "By continuing, you agree to the": "आगे बढ़कर आप सहमत होते हैं",
     "and": "और",
+    "This email confirmation link is invalid or has expired.": "यह ईमेल सत्यापन लिंक अमान्य है या इसकी अवधि समाप्त हो गई है।",
+    "Your email address has been verified.": "आपका ईमेल पता सत्यापित हो गया है।",
+    "Your email address is already verified.": "आपका ईमेल पता पहले से सत्यापित है।",
   },  hinglish: {
     "SMART PRINT BY QUANTAEDGE": "SMART PRINT BY QUANTAEDGE",
     "Your print shop": "Aapki print shop",
@@ -4873,6 +4876,9 @@ const screenTextCatalogs: Record<UiLocale, Record<string, string>> = {
     "Your password has been updated. Sign in with your new password.": "Aapka password update ho gaya hai. Apne naye password se sign in karein.",
     "By continuing, you agree to the": "Continue karne par aap agree karte hain",
     "and": "aur",
+    "This email confirmation link is invalid or has expired.": "Yeh email verification link invalid hai ya expire ho gaya hai.",
+    "Your email address has been verified.": "Aapka email address verify ho gaya hai.",
+    "Your email address is already verified.": "Aapka email address pehle se verified hai.",
   },
 };
 
