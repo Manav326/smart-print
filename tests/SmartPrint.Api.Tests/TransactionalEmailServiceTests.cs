@@ -48,14 +48,19 @@ public sealed class TransactionalEmailServiceTests
         Assert.True(service.IsConfigured);
     }
 
-    [Fact]
-    public void InvalidFromAddressLeavesServiceUnconfigured()
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-an-email")]
+    [InlineData("@quantaedge.in")]
+    [InlineData("support@")]
+    public void InvalidFromAddressLeavesServiceUnconfigured(string fromAddress)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Smtp:Host"] = "smtp.example.com",
-                ["Smtp:FromAddress"] = "not-an-email"
+                ["Smtp:FromAddress"] = fromAddress
             })
             .Build();
         var service = new TransactionalEmailService(

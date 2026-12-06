@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
@@ -21,8 +22,36 @@ public sealed class TransactionalEmailService(
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(Host) &&
-        !string.IsNullOrWhiteSpace(FromAddress) &&
-        MailboxAddress.TryParse(FromAddress, out _);
+        TryParseEmailAddress(FromAddress, out _);
+
+    internal static bool TryParseEmailAddress(string? value, [NotNullWhen(true)] out MailboxAddress? parsed)
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return false;
+        }
+
+        var trimmed = value.Trim();
+        if (!MailboxAddress.TryParse(trimmed, out var candidate) ||
+            candidate is null ||
+            string.IsNullOrWhiteSpace(candidate.Address))
+        {
+            return false;
+        }
+
+        var atIndex = candidate.Address.IndexOf('@');
+        if (atIndex <= 0 ||
+            atIndex >= candidate.Address.Length - 1 ||
+            !System.Net.Mail.MailAddress.TryCreate(candidate.Address, out var mailAddress) ||
+            string.IsNullOrWhiteSpace(mailAddress.Host))
+        {
+            return false;
+        }
+
+        parsed = candidate;
+        return true;
+    }
 
     public async Task<bool> TrySendPasswordResetAsync(
         string recipientEmail,
@@ -77,8 +106,8 @@ public sealed class TransactionalEmailService(
         string textBody,
         CancellationToken cancellationToken)
     {
-        if (!MailboxAddress.TryParse(FromAddress, out var sender) ||
-            !MailboxAddress.TryParse(recipientEmail, out var recipient))
+        if (!TryParseEmailAddress(FromAddress, out var sender) ||
+            !TryParseEmailAddress(recipientEmail, out var recipient))
         {
             return false;
         }
