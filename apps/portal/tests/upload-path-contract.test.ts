@@ -222,8 +222,16 @@ test("relay status polling has a dedicated rate-limit bucket, Agent ingests conc
 
   assert.match(customerApp, /Promise\.any\(probePromises\)/);
   assert.match(customerApp, /rememberVerifiedLocalEndpoint\(/);
-  assert.match(customerApp, /hasActivePrintPipeline/);
+  assert.match(customerApp, /isActivePrintPipelineStatus\(/);
+  assert.match(customerApp, /resolveCustomerStatusPollIntervalMs\(/);
+  assert.match(customerApp, /visibilitychange/);
   assert.match(portalApi, /orderLocalAgentEndpoints\(/);
+
+  const cloudUploadStart = api.indexOf('publicApi.MapPost("/sessions/current/jobs"');
+  const readFormIndex = api.indexOf("await context.Request.ReadFormAsync(ct)", cloudUploadStart);
+  const sessionIncrementIndex = api.indexOf('SET "CloudUploadAttemptCount" = "CloudUploadAttemptCount" + 1', cloudUploadStart);
+  assert.ok(readFormIndex > cloudUploadStart && sessionIncrementIndex > readFormIndex,
+    "Multipart form ingestion must finish before updating the shared CustomerPrintSessions row.");
 
   rememberVerifiedLocalEndpoint("agent-1", "http://192.168.1.45:17842/");
   assert.deepEqual(

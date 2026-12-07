@@ -10430,7 +10430,23 @@ publicApi.MapPost("/sessions/current/jobs", async (
         return Results.BadRequest(new { code = "multipart_form_required", message = "Upload the document using multipart/form-data." });
     }
 
-    // The id is a one-way derivation of tenant/session/idempotency key; the raw key is never persisted.
+    var transferStartedUtc = DateTimeOffset.UtcNow;
+    var form = await context.Request.ReadFormAsync(ct);
+    if (bool.TryParse(form["privatePrinting"].FirstOrDefault(), out var privatePrintingRequested) && privatePrintingRequested)
+    {
+        return Results.Conflict(new
+        {
+            code = "private_printing_requires_local_agent",
+            message = "Private Printing is available only through encrypted direct transfer to the paired shop computer. Cloud document storage is disabled."
+        });
+    }
+    if (form.Files.Count != 1)
+    {
+        return Results.BadRequest(new { code = "one_file_required", message = "Upload one document per print job." });
+    }
+
+    // Receive and validate multipart structure before locking the shared session row
+    // so parallel file uploads in one batch never serialize on CloudUploadAttemptCount.
     var transferId = DataTransferIdentity.ForCustomerUpload(session.TenantId, session.Id, idempotencyKey);
     var cloudUploadAttemptNumber = await db.Database.SqlQuery<int>($"""
         UPDATE "CustomerPrintSessions"
@@ -10438,7 +10454,6 @@ publicApi.MapPost("/sessions/current/jobs", async (
         WHERE "Id" = {session.Id} AND "TenantId" = {session.TenantId}
         RETURNING "CloudUploadAttemptCount" AS "Value"
         """).SingleAsync(ct);
-    var transferStartedUtc = DateTimeOffset.UtcNow;
     await DataTransferRecorder.TryRecordAsync(db, app.Logger, new DataTransferEvent
     {
         TransferId = transferId,
@@ -10454,20 +10469,6 @@ publicApi.MapPost("/sessions/current/jobs", async (
         MeasurementSource = "CLOUD_MULTIPART_UPLOAD_STARTED",
         CreatedUtc = transferStartedUtc
     });
-
-    var form = await context.Request.ReadFormAsync(ct);
-    if (bool.TryParse(form["privatePrinting"].FirstOrDefault(), out var privatePrintingRequested) && privatePrintingRequested)
-    {
-        return Results.Conflict(new
-        {
-            code = "private_printing_requires_local_agent",
-            message = "Private Printing is available only through encrypted direct transfer to the paired shop computer. Cloud document storage is disabled."
-        });
-    }
-    if (form.Files.Count != 1)
-    {
-        return Results.BadRequest(new { code = "one_file_required", message = "Upload one document per print job." });
-    }
 
     var file = form.Files[0];
     await DataTransferRecorder.TryCompleteAttemptAsync(db, app.Logger, new DataTransferEvent
