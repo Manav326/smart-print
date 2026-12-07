@@ -31,6 +31,18 @@ class WebViewThemeBootstrapPolicyTest {
         assertTrue(script.contains("qrtoprint.theme"))
         assertTrue(script.contains("SmartPrintThemeNative"))
         assertTrue(script.contains("nativeUpdatedAt"))
+        assertTrue(script.contains("smartprint-theme-change"))
         assertFalse(script.contains("window.location.reload"))
+    }
+
+    @Test
+    fun nativeSyncScriptReconcilesRestoredPagesWithoutReloading() {
+        val syncScript = SmartPrintThemeWebBootstrap.syncFromNativeScript()
+
+        assertTrue(syncScript.contains("SmartPrintThemeNative"))
+        assertTrue(syncScript.contains("smartprint.theme"))
+        assertTrue(syncScript.contains("dataset.theme"))
+        assertTrue(syncScript.contains("smartprint-theme-change"))
+        assertFalse(syncScript.contains("window.location.reload"))
     }
 }

@@ -69,11 +69,12 @@ builder.Services
         options.Password.RequireNonAlphanumeric = true;
         options.Lockout.MaxFailedAccessAttempts = 5;
         options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
-        options.SignIn.RequireConfirmedEmail = false;
+        options.SignIn.RequireConfirmedEmail = builder.Configuration.GetValue<bool>("Authentication:RequireConfirmedEmail");
     })
     .AddRoles<IdentityRole<Guid>>()
     .AddEntityFrameworkStores<SmartPrintDbContext>()
-    .AddSignInManager();
+    .AddSignInManager()
+    .AddDefaultTokenProviders();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -98,9 +99,11 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy(PlatformAdminAuthorization.PolicyName, policy =>
         policy.RequireAssertion(context => PlatformAdminAuthorization.IsPlatformAdmin(context.User)));
 });
+builder.Services.Configure<ForwardedHeadersOptions>(ProxyAndRateLimitRules.ConfigureForwardedHeaders);
 builder.Services.AddScoped<TokenIssuer>();
 builder.Services.AddSingleton<GoogleIdentityService>();
 builder.Services.AddSingleton<GoogleLoginNonceStore>();
+builder.Services.AddSingleton<TransactionalEmailService>();
 builder.Services.AddScoped<TenantEntitlementService>();
 builder.Services.AddHttpClient<SubscriptionRazorpayService>();
 builder.Services.AddSingleton<DocumentStorage>();
@@ -131,6 +134,11 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("document-upload", context =>
         RateLimitPartition.GetFixedWindowLimiter(GetSessionRateLimitPartitionKey(context),
             _ => new FixedWindowRateLimiterOptions { PermitLimit = UploadLimits.MaxBatchFiles * 3, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    // Active Private Printing stage polling runs across concurrent uploads without
+    // consuming either the upload POST budget or general public endpoint capacity.
+    options.AddPolicy("relay-status-poll", context =>
+        RateLimitPartition.GetFixedWindowLimiter(GetSessionRateLimitPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 300, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var configuredCorsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins")
     .Get<string[]>()?
@@ -171,6 +179,7 @@ if (bootstrapPlatformAdmin)
     return;
 }
 
+app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseCors("web");
 app.UseRateLimiter();
@@ -631,11 +640,15 @@ platform.MapGet("/tenants/{tenantId:guid}/status-history", async (
 
 var auth = app.MapGroup("/api/v1/auth").RequireRateLimiting("authentication");
 auth.MapGoogleAuthEndpoints();
+auth.MapAccountRecoveryEndpoints();
 auth.MapPost("/register-shop", async (
     RegisterShopRequest request,
     UserManager<AppUser> userManager,
     SmartPrintDbContext db,
     TokenIssuer tokenIssuer,
+    TransactionalEmailService emailService,
+    IConfiguration configuration,
+    HttpContext httpContext,
     CancellationToken ct) =>
 {
     var businessName = request.BusinessName?.Trim();
@@ -744,6 +757,12 @@ auth.MapPost("/register-shop", async (
     await db.SaveChangesAsync(ct);
     await transaction.CommitAsync(ct);
 
+    if (emailService.IsConfigured)
+    {
+        await AccountRecoveryEndpoints.TrySendConfirmationEmailAsync(
+            user, "shop", userManager, emailService, configuration, httpContext, ct);
+    }
+
     var response = new RegisterShopResponse(
         tenant.Id,
         tenant.Slug,
@@ -758,6 +777,9 @@ auth.MapPost("/register-customer", async (
     UserManager<AppUser> userManager,
     SmartPrintDbContext db,
     TokenIssuer tokenIssuer,
+    TransactionalEmailService emailService,
+    IConfiguration configuration,
+    HttpContext httpContext,
     CancellationToken ct) =>
 {
     var displayName = request.DisplayName?.Trim();
@@ -813,6 +835,11 @@ auth.MapPost("/register-customer", async (
         ExpiresUtc = now.AddDays(30)
     });
     await db.SaveChangesAsync(ct);
+    if (emailService.IsConfigured)
+    {
+        await AccountRecoveryEndpoints.TrySendConfirmationEmailAsync(
+            user, "customer", userManager, emailService, configuration, httpContext, ct);
+    }
     return Results.Created("/api/v1/customer/me",
         new TokenResponse("Bearer", tokens.AccessToken, tokens.RefreshToken, tokens.AccessTokenExpiresUtc));
 }).AllowAnonymous();
@@ -12276,7 +12303,7 @@ publicApi.MapGet("/sessions/current/local-upload-tickets/{ticketId:guid}/private
         UploadInProgress = relayUploadInProgress,
         Message = PrivateRelayProgressRules.CustomerMessage(stage)
     });
-}).RequireRateLimiting("public-api");
+}).RequireRateLimiting("relay-status-poll");
 
 publicApi.MapPost("/sessions/current/local-upload-tickets/{ticketId:guid}/cloud-recovery", async (
     Guid ticketId,
@@ -14411,10 +14438,10 @@ static async Task<bool> IsPrivatePrintingOutputQueueReadyAsync(
 }
 
 static string GetRateLimitPartitionKey(HttpContext context) =>
-    context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    ProxyAndRateLimitRules.GetClientIpPartitionKey(context);
 
 static string GetSessionRateLimitPartitionKey(HttpContext context) =>
-    GetRateLimitPartitionKey(context);
+    ProxyAndRateLimitRules.GetSessionOrIpPartitionKey(context);
 
 static async Task<(bool Allowed, DateTimeOffset? SuspendedAtUtc)> GetAgentClaimAccessAsync(
     Guid tenantId,

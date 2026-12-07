@@ -325,7 +325,11 @@ class MainActivity : AppCompatActivity() {
             val view = ensureWebView()
             val webState = savedInstanceState?.getBundle("webViewState")
             val restored = webState?.let { view.restoreState(it) != null } ?: false
-            if (!restored) view.loadUrl(url)
+            if (!restored) {
+                view.loadUrl(url)
+            } else if (SmartPrintThemePreference.hasExplicitSelection(this)) {
+                view.evaluateJavascript(SmartPrintThemeWebBootstrap.syncFromNativeScript(), null)
+            }
         }
 
         val restoredNavigation = savedInstanceState?.getInt("selectedNavigation", HOME) ?: HOME
@@ -1649,7 +1653,8 @@ class MainActivity : AppCompatActivity() {
             },
             android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0x35FFFFFF, 0x12FFFFFF, 0x00FFFFFF)
+                if (isNightThemeActive()) intArrayOf(0x14FFFFFF, 0x05FFFFFF, 0x00FFFFFF)
+                else intArrayOf(0x35FFFFFF, 0x12FFFFFF, 0x00FFFFFF)
             ).apply { cornerRadius = dp(24).toFloat() }
         )).apply { setLayerInset(1, dp(1), dp(1), dp(1), dp(1)) }
         val hero = card().apply {
@@ -1746,7 +1751,7 @@ class MainActivity : AppCompatActivity() {
         }
         studioActions.addView(button("ID Studio", false).apply {
             icon = getDrawable(R.drawable.ic_file)
-            iconTint = ColorStateList.valueOf(android.graphics.Color.rgb(91, 72, 204))
+            iconTint = ColorStateList.valueOf(getColor(R.color.qp_primary))
             iconPadding = dp(4)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             textSize = 11f
@@ -1756,7 +1761,7 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         studioActions.addView(button("Photo Studio", false).apply {
             icon = getDrawable(R.drawable.ic_file_image)
-            iconTint = ColorStateList.valueOf(android.graphics.Color.rgb(213, 112, 63))
+            iconTint = ColorStateList.valueOf(getColor(R.color.qp_studio_photo_icon))
             iconPadding = dp(4)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             textSize = 11f
@@ -4809,15 +4814,21 @@ class MainActivity : AppCompatActivity() {
                     photoStudioLoadFailed = false
                 }
                 val loadedUrl = runCatching { Uri.parse(url) }.getOrNull() ?: return
-                if (!loadedUrl.scheme.equals(trustedPage.scheme, true) ||
-                    !loadedUrl.host.equals(trustedPage.host, true) ||
-                    loadedUrl.port != trustedPage.port) return
+                val isTrustedServicePage = loadedUrl.scheme.equals(trustedPage.scheme, true) &&
+                    loadedUrl.host.equals(trustedPage.host, true) &&
+                    loadedUrl.port == trustedPage.port
+                val isOfflinePhotoStudio = isOfflinePhotoStudioPageUrl(url)
+                if (!isTrustedServicePage && !isOfflinePhotoStudio) return
 
                 if (!webViewThemeBootstrapInstalled) {
                     // Fallback for WebView providers without DOCUMENT_START_SCRIPT.
                     // Reconcile saved preferences without forcing a reload or erasing
                     // a newer selection made inside the embedded portal.
                     view.evaluateJavascript(SmartPrintThemeWebBootstrap.script() + AndroidCustomerLocale.documentStartScript(customerLocaleContext), null)
+                } else if (SmartPrintThemePreference.hasExplicitSelection(customerLocaleContext)) {
+                    // Reconcile restored/cached pages (e.g. WebView.restoreState after theme toggle)
+                    // so React state never stays stuck on the previous theme.
+                    view.evaluateJavascript(SmartPrintThemeWebBootstrap.syncFromNativeScript(), null)
                 }
             }
             override fun onReceivedError(
@@ -7901,11 +7912,13 @@ class MainActivity : AppCompatActivity() {
             setTextColor(getColor(R.color.qp_primary_content))
         } else {
             strokeWidth = dp(1)
-            strokeColor = ColorStateList.valueOf(getColor(R.color.qp_outline))
-            backgroundTintList = ColorStateList.valueOf(getColor(R.color.qp_surface))
+            strokeColor = ColorStateList.valueOf(getColor(R.color.qp_button_secondary_outline))
+            backgroundTintList = ColorStateList.valueOf(getColor(R.color.qp_button_secondary))
             setTextColor(getColor(R.color.qp_text))
         }
     }
+    private fun isNightThemeActive(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     private fun linearParams() = LinearLayout.LayoutParams(-1, -2)
     private fun frameParams(): FrameLayout.LayoutParams {
         val width = if (resources.configuration.screenWidthDp >= 1200) dp(1120) else -1

@@ -43,6 +43,30 @@ public sealed class AgentLoopIntervalsTests
     }
 
     [Theory]
+    [InlineData(null, 3)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    [InlineData(6, 6)]
+    [InlineData(20, 6)]
+    public void UploadIngestionConcurrencyIsBounded(int? configured, int expected)
+    {
+        Assert.Equal(expected, AgentLoopIntervals.ResolveUploadIngestionConcurrency(configured));
+    }
+
+    [Theory]
+    [InlineData(null, 2)]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    [InlineData(10, 10)]
+    [InlineData(60, 10)]
+    public void ActiveSpoolerPollIntervalIsBounded(int? configured, int expected)
+    {
+        Assert.Equal(expected, AgentLoopIntervals.ResolveActiveSpoolerPollIntervalSeconds(configured));
+    }
+
+    [Theory]
     [InlineData(1, 2000)]
     [InlineData(2, 4000)]
     [InlineData(3, 8000)]

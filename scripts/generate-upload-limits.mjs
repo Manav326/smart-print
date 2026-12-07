@@ -91,7 +91,8 @@ for (const [relativePath, content] of outputs) {
     if (error?.code !== "ENOENT") throw error;
   }
 
-  if (existing === content) {
+  const normalizedExisting = typeof existing === "string" ? existing.replaceAll("\r\n", "\n") : existing;
+  if (normalizedExisting === content) {
     process.stdout.write(`PASS ${relativePath}\n`);
     continue;
   }

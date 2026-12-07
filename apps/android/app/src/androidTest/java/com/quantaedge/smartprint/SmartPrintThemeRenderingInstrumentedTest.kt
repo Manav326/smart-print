@@ -43,6 +43,25 @@ class SmartPrintThemeRenderingInstrumentedTest {
                         assertEquals(Color.parseColor(expectedSurface), activity.getColor(R.color.qp_surface))
                         assertEquals(Color.parseColor(expectedCard), activity.getColor(R.color.qp_card))
 
+                        fun normalizedBrightness(color: Int): Double =
+                            (0.2126 * Color.red(color) + 0.7152 * Color.green(color) + 0.0722 * Color.blue(color)) / 255.0
+
+                        val heroBrightness = normalizedBrightness(activity.getColor(R.color.qp_hero))
+                        val shopActionBrightness = normalizedBrightness(activity.getColor(R.color.qp_shop_action_surface))
+                        val secondaryBtnBrightness = normalizedBrightness(activity.getColor(R.color.qp_button_secondary))
+                        val viewerStageBrightness = normalizedBrightness(activity.getColor(R.color.qp_viewer_stage))
+                        if (isDark) {
+                            assertTrue("Dark hero must stay dark rather than mixing light cards.", heroBrightness < 0.25)
+                            assertTrue("Dark shop card must stay dark rather than mixing light cards.", shopActionBrightness < 0.25)
+                            assertTrue("Dark secondary button must stay dark.", secondaryBtnBrightness < 0.25)
+                            assertTrue("Dark document viewer stage must stay dark.", viewerStageBrightness < 0.25)
+                        } else {
+                            assertTrue("Light hero must remain light.", heroBrightness > 0.75)
+                            assertTrue("Light shop card must remain light.", shopActionBrightness > 0.85)
+                            assertTrue("Light secondary button must remain light.", secondaryBtnBrightness > 0.85)
+                            assertTrue("Light document viewer stage must remain light.", viewerStageBrightness > 0.75)
+                        }
+
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             val forceDarkAllowed = TypedValue()
                             assertTrue(

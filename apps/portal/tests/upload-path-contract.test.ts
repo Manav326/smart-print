@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { orderLocalAgentEndpoints, rememberVerifiedLocalEndpoint } from "../src/local-endpoint-order.ts";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const api = read("../../../src/SmartPrint.Api/Program.cs");
@@ -206,5 +207,36 @@ test("a Private document promotes only unclaimed local batch tickets and never d
   assert.match(customerApp, /effectivePrivatePrinting=privatePrinting\|\|containsIdDocument/,
     "an ID document selected before upload promotes every file in the pending batch");
   assert.match(privateRelayRules, /Rank\(requestedStage\) > Rank\(currentStage\)/);
+});
+
+test("relay status polling has a dedicated rate-limit bucket, Agent ingests concurrently, and LAN endpoints prioritize verified routes", () => {
+  assert.match(api, /AddPolicy\("relay-status-poll"/);
+  assert.match(api, /private-relay-status"[\s\S]*RequireRateLimiting\("relay-status-poll"\)/);
+
+  assert.match(agentWorker, /RunBoundedAsync\(/);
+  assert.match(agentWorker, /maxUploadIngestionConcurrency/);
+  assert.match(agentWorker, /printerQueueGates/);
+  assert.match(agentWorker, /activeOutputJobIds/);
+  assert.match(agentWorker, /activeSpoolerPollInterval/);
+  assert.doesNotMatch(agentWorker, /outputProcessingGate/);
+
+  assert.match(customerApp, /Promise\.any\(probePromises\)/);
+  assert.match(customerApp, /rememberVerifiedLocalEndpoint\(/);
+  assert.match(customerApp, /hasActivePrintPipeline/);
+  assert.match(portalApi, /orderLocalAgentEndpoints\(/);
+
+  rememberVerifiedLocalEndpoint("agent-1", "http://192.168.1.45:17842/");
+  assert.deepEqual(
+    orderLocalAgentEndpoints("agent-1", [
+      "http://10.0.75.1:17842",
+      "http://192.168.56.1:17842",
+      "http://192.168.1.45:17842"
+    ]),
+    [
+      "http://192.168.1.45:17842",
+      "http://10.0.75.1:17842",
+      "http://192.168.56.1:17842"
+    ]
+  );
 });
 

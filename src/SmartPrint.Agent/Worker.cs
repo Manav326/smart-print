@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO;
 using System.ComponentModel;
 using System.Net.Http;
@@ -27,13 +28,19 @@ public sealed class Worker(
 {
     private readonly SemaphoreSlim printWorkWakeSignal = new(0, 1);
     private readonly SemaphoreSlim localQueueHandoffWakeSignal = new(0, 1);
-    private readonly SemaphoreSlim outputProcessingGate = new(1, 1);
     private readonly SemaphoreSlim capabilityEnrichmentGate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, byte> activeOutputJobIds = new();
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> printerQueueGates = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeSpan printWorkPollInterval = TimeSpan.FromSeconds(
         AgentLoopIntervals.ResolvePrintWorkPollIntervalSeconds(
             configuration.GetValue<int?>("Agent:PrintWorkPollIntervalSeconds")));
+    private readonly TimeSpan activeSpoolerPollInterval = TimeSpan.FromSeconds(
+        AgentLoopIntervals.ResolveActiveSpoolerPollIntervalSeconds(
+            configuration.GetValue<int?>("Agent:ActiveSpoolerPollIntervalSeconds")));
     private readonly int maxConcurrentPrinterLanes = AgentLoopIntervals.ResolvePrinterLaneConcurrency(
         configuration.GetValue<int?>("Agent:MaxConcurrentPrinterLanes"));
+    private readonly int maxUploadIngestionConcurrency = AgentLoopIntervals.ResolveUploadIngestionConcurrency(
+        configuration.GetValue<int?>("Agent:MaxUploadIngestionConcurrency"));
 
     private int printClaimBatchOffset;
     private readonly TimeSpan pollInterval = TimeSpan.FromSeconds(
@@ -128,8 +135,21 @@ public sealed class Worker(
         var pending = await pendingResponse.Content.ReadFromJsonAsync<AgentPrivateRelayPendingResponse>(cancellationToken);
         if (pending?.Items is null || pending.Items.Count == 0) return true;
 
+        var retryableFlags = await RunBoundedAsync(
+            pending.Items,
+            maxUploadIngestionConcurrency,
+            ticket => ProcessSinglePrivateCloudRelayAsync(client, credentials, ticket, cancellationToken),
+            cancellationToken);
+        return !retryableFlags.Any(flag => flag);
+    }
+
+    private async Task<bool> ProcessSinglePrivateCloudRelayAsync(
+        HttpClient client,
+        AgentCredentials credentials,
+        AgentPrivateRelayItem ticket,
+        CancellationToken cancellationToken)
+    {
         var retryableFailure = false;
-        foreach (var ticket in pending.Items)
         {
             cancellationToken.ThrowIfCancellationRequested();
             byte[]? ciphertext = null;
@@ -182,7 +202,7 @@ public sealed class Worker(
                         await localQueueStore.MarkLocalUploadFinalizedAsync(ticket.PrintJobId, cancellationToken);
                         logger.LogInformation("Private relay {JobNumber} was confirmed using its existing protected local copy; no second payload download was needed.", ticket.JobNumber);
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 await ReportPrivateRelayStageAsync(
@@ -217,7 +237,7 @@ public sealed class Worker(
                         logger.LogWarning("Encrypted relay payload for {JobNumber} returned HTTP {StatusCode}.", ticket.JobNumber, (int)contentResponse.StatusCode);
                         retryableFailure = true;
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 var wrappedKey = contentResponse.Headers.TryGetValues("X-Print-Encrypted-Key", out var keyValues)
@@ -274,7 +294,7 @@ public sealed class Worker(
                                 new AgentPrivateRelayRejectRequest("document_not_supported", exception.Message),
                                 cancellationToken);
                             if (!rejectedDocument.IsSuccessStatusCode) retryableFailure = true;
-                            continue;
+                            return retryableFailure;
                         }
                         if (!string.Equals(qsp2Analysis.Extension, ticket.FileExtension, StringComparison.OrdinalIgnoreCase) ||
                             !string.Equals(qsp2Analysis.MediaType, ticket.MediaType, StringComparison.OrdinalIgnoreCase))
@@ -313,7 +333,7 @@ public sealed class Worker(
                                 logger.LogWarning("QSP2 private relay completion for {JobNumber} returned HTTP {StatusCode}; the protected local copy is retained for retry.", ticket.JobNumber, (int)qsp2Completion.StatusCode);
                                 retryableFailure = true;
                             }
-                            continue;
+                            return retryableFailure;
                         }
 
                         await localQueueStore.MarkLocalUploadFinalizedAsync(ticket.PrintJobId, cancellationToken);
@@ -325,7 +345,7 @@ public sealed class Worker(
                             await localQueueStore.ErasePrivateUploadStagingFileAsync(stagingPath);
                         if (qsp2Key is not null) CryptographicOperations.ZeroMemory(qsp2Key);
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 var ivText = contentResponse.Headers.TryGetValues("X-Print-Encrypted-Iv", out var ivValues)
@@ -374,7 +394,7 @@ public sealed class Worker(
                     {
                         logger.LogInformation("Private relay {JobNumber} was rejected before entering the payable print queue: {Reason}.", ticket.JobNumber, exception.Message);
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 if (!string.Equals(analysis.Extension, ticket.FileExtension, StringComparison.OrdinalIgnoreCase) ||
@@ -391,7 +411,7 @@ public sealed class Worker(
                         logger.LogWarning("Private relay {JobNumber} format mismatch could not be recorded (HTTP {StatusCode}); it will be retried.", ticket.JobNumber, (int)rejected.StatusCode);
                         retryableFailure = true;
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 var job = new AgentClaimedJob(
@@ -431,7 +451,7 @@ public sealed class Worker(
                         logger.LogWarning("Private relay completion for {JobNumber} returned HTTP {StatusCode}; the protected local copy is retained for retry.", ticket.JobNumber, (int)completion.StatusCode);
                         retryableFailure = true;
                     }
-                    continue;
+                    return retryableFailure;
                 }
 
                 await localQueueStore.MarkLocalUploadFinalizedAsync(ticket.PrintJobId, cancellationToken);
@@ -480,7 +500,24 @@ public sealed class Worker(
             }
         }
 
-        return !retryableFailure;
+        return retryableFailure;
+    }
+
+    private static async Task<TResult[]> RunBoundedAsync<TItem, TResult>(
+        IReadOnlyList<TItem> items,
+        int maxConcurrency,
+        Func<TItem, Task<TResult>> worker,
+        CancellationToken cancellationToken)
+    {
+        if (items.Count == 0) return Array.Empty<TResult>();
+        using var gate = new SemaphoreSlim(maxConcurrency, maxConcurrency);
+        var tasks = items.Select(async item =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try { return await worker(item); }
+            finally { gate.Release(); }
+        }).ToArray();
+        return await Task.WhenAll(tasks);
     }
 
     private async Task RunHeartbeatLoopAsync(CancellationToken cancellationToken)
@@ -919,22 +956,13 @@ public sealed class Worker(
                 // make a healthy Agent appear offline.
                 await ReconcileLegacyPdfQueueJobsAsync(client, credentials, cancellationToken);
 
-                // Reconciliation and spooler observation share the output gate with
-                // active submissions. They must not mistake a live StartDoc operation
-                // for an interrupted submission or race its local receipt.
-                await outputProcessingGate.WaitAsync(cancellationToken);
-                try
-                {
-                    await ReconcileInterruptedPdfExportsAsync(client, credentials, cancellationToken);
-                    await RetryPendingPdfExportReceiptsAsync(client, credentials, cancellationToken);
-                    await ReconcileInterruptedSubmissionsAsync(client, credentials, cancellationToken);
-                    await RetrySpoolerReceiptsAsync(client, credentials, cancellationToken);
-                    await MonitorSpoolerJobsAsync(client, credentials, cancellationToken);
-                }
-                finally
-                {
-                    outputProcessingGate.Release();
-                }
+                // Reconciliation and spooler observation run concurrently without blocking
+                // other printers' submissions; active in-flight job IDs are skipped explicitly.
+                await ReconcileInterruptedPdfExportsAsync(client, credentials, cancellationToken);
+                await RetryPendingPdfExportReceiptsAsync(client, credentials, cancellationToken);
+                await ReconcileInterruptedSubmissionsAsync(client, credentials, cancellationToken);
+                await RetrySpoolerReceiptsAsync(client, credentials, cancellationToken);
+                await MonitorSpoolerJobsAsync(client, credentials, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -954,7 +982,10 @@ public sealed class Worker(
             }
 
             runtimeReadiness.MarkPrintWorkCycle();
-            await localNetworkManager.WaitForSelectionChangeOrDelayAsync(pollInterval, cancellationToken);
+            var hasActiveSpoolerWork = !activeOutputJobIds.IsEmpty ||
+                localQueueStore.GetSpoolerTrackingJobs().Count > 0;
+            var printWorkDelay = hasActiveSpoolerWork ? activeSpoolerPollInterval : pollInterval;
+            await localNetworkManager.WaitForSelectionChangeOrDelayAsync(printWorkDelay, cancellationToken);
             }
         }
         finally
@@ -1075,16 +1106,8 @@ public sealed class Worker(
                     using var client = httpClientFactory.CreateClient("cloud");
                     client.BaseAddress = new Uri(credentials.ApiBaseUrl.TrimEnd('/') + "/");
 
-                    await outputProcessingGate.WaitAsync(cancellationToken);
-                    try
-                    {
-                        claimedAndProcessedWork = await ProcessAuthorizedPrintJobsAsync(
-                            client, credentials, cancellationToken);
-                    }
-                    finally
-                    {
-                        outputProcessingGate.Release();
-                    }
+                    claimedAndProcessedWork = await ProcessAuthorizedPrintJobsAsync(
+                        client, credentials, cancellationToken);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1213,7 +1236,24 @@ public sealed class Worker(
             return;
         }
 
-        foreach (var job in claim.Jobs)
+        await RunBoundedAsync(
+            claim.Jobs,
+            maxUploadIngestionConcurrency,
+            async job =>
+            {
+                await ProcessSingleClaimedJobAsync(client, credentials, job, cancellationToken);
+                return true;
+            },
+            cancellationToken);
+        }
+    }
+
+    private async Task ProcessSingleClaimedJobAsync(
+        HttpClient client,
+        AgentCredentials credentials,
+        AgentClaimedJob job,
+        CancellationToken cancellationToken)
+    {
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -1245,7 +1285,7 @@ public sealed class Worker(
                     if (job.StorageMode == "LOCAL_AGENT")
                     {
                         logger.LogError("Local-only document {JobNumber} is missing from this Agent's protected queue. It will not be downloaded from the cloud.", job.JobNumber);
-                        continue;
+                        return;
                     }
 
                     using var transferTimeout = AgentCloudHttpTiming.CreateDocumentTransferCancellationSource(cancellationToken);
@@ -1258,7 +1298,7 @@ public sealed class Worker(
                     if (!documentResponse.IsSuccessStatusCode)
                     {
                         logger.LogWarning("Job {JobNumber} document download returned HTTP {StatusCode}.", job.JobNumber, (int)documentResponse.StatusCode);
-                        continue;
+                        return;
                     }
 
                     var responseHash = documentResponse.Headers.TryGetValues("X-Document-SHA256", out var hashes)
@@ -1298,7 +1338,6 @@ public sealed class Worker(
             {
                 logger.LogError(exception, "Could not secure paid job {JobNumber} in the local queue.", job.JobNumber);
             }
-        }
         }
     }
 
@@ -1597,6 +1636,7 @@ public sealed class Worker(
         foreach (var entry in localQueueStore.GetInterruptedSubmissions())
         {
             ct.ThrowIfCancellationRequested();
+            if (activeOutputJobIds.ContainsKey(entry.JobId)) continue;
             try
             {
                 if (string.IsNullOrWhiteSpace(entry.QueueName) || string.IsNullOrWhiteSpace(entry.SpoolerJobName))
@@ -1625,6 +1665,7 @@ public sealed class Worker(
         foreach (var entry in localQueueStore.GetSpoolerTrackingJobs())
         {
             ct.ThrowIfCancellationRequested();
+            if (activeOutputJobIds.ContainsKey(entry.JobId)) continue;
             if (entry.State != "SPOOLER_ACCEPTED" ||
                 entry.SpoolerJobId is not > 0 ||
                 string.IsNullOrWhiteSpace(entry.SpoolerJobName))
@@ -1680,6 +1721,12 @@ public sealed class Worker(
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        var queueKey = string.IsNullOrWhiteSpace(job.QueueName) ? "__default__" : job.QueueName.Trim();
+        var queueGate = printerQueueGates.GetOrAdd(queueKey, static _ => new SemaphoreSlim(1, 1));
+        await queueGate.WaitAsync(ct);
+        activeOutputJobIds[job.Id] = 0;
+        try
+        {
         var entry = localQueueStore.Find(job.Id);
         var isPdfExport = AgentOutputModeRules.IsPdfExport(job.OutputMode);
         var canResumeAfterVerifiedAbsence = entry is not null && !isPdfExport &&
@@ -1805,6 +1852,12 @@ public sealed class Worker(
                 ex.Message, CancellationToken.None);
             logger.LogError(ex, "Unexpected output execution error for {JobNumber}; no automatic retry.", job.JobNumber);
         }
+        }
+        finally
+        {
+            activeOutputJobIds.TryRemove(job.Id, out _);
+            queueGate.Release();
+        }
     }
 
     private async Task ReconcileLegacyPdfQueueJobsAsync(HttpClient client, AgentCredentials credentials, CancellationToken ct)
@@ -1832,6 +1885,7 @@ public sealed class Worker(
         foreach (var entry in localQueueStore.GetPdfExportRecoveryJobs())
         {
             ct.ThrowIfCancellationRequested();
+            if (activeOutputJobIds.ContainsKey(entry.JobId)) continue;
             try
             {
                 if (string.IsNullOrWhiteSpace(entry.OutputFilePath)) continue;
@@ -1859,6 +1913,7 @@ public sealed class Worker(
         foreach (var entry in localQueueStore.GetPendingPdfExportReceipts())
         {
             ct.ThrowIfCancellationRequested();
+            if (activeOutputJobIds.ContainsKey(entry.JobId)) continue;
             if (string.IsNullOrWhiteSpace(entry.OutputFilePath) ||
                 string.IsNullOrWhiteSpace(entry.OutputFileName) ||
                 string.IsNullOrWhiteSpace(entry.OutputFileSha256) ||
@@ -1904,6 +1959,7 @@ public sealed class Worker(
         foreach (var entry in localQueueStore.GetSpoolerTrackingJobs())
         {
             ct.ThrowIfCancellationRequested();
+            if (activeOutputJobIds.ContainsKey(entry.JobId)) continue;
             if (entry.SpoolerJobId is not > 0 || string.IsNullOrWhiteSpace(entry.QueueName)) continue;
 
             try

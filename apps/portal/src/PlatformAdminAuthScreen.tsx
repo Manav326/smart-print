@@ -81,10 +81,10 @@ export default function PlatformAdminAuthScreen({
             <button className="auth-submit" type="submit" disabled={busy}>{busy ? <span className="button-spinner"/> : <>{t("Sign in to administration")} <ArrowRight size={16}/></>}</button>
           </form>
           <div className="auth-secure-note"><LockKeyhole size={13}/> {t("Shop-owner accounts cannot access this workspace.")}</div>
-          <div className="auth-card-footer">{t("Access is authenticated and authorized by the QRtoPrint platform API.")}</div>
+          <div className="auth-card-footer">{t("Access is authenticated and authorized by the SmartPrint platform API.")}</div>
         </section>
       </main>
-      <footer className="auth-footer"><span>© 2026 Smart Print by QRtoPrint</span><span>{t("Platform administration")}</span><span>{t("Authorized personnel only.")}</span></footer>
+      <footer className="auth-footer"><span>© 2026 SmartPrint by QuantaEdge</span><span>{t("Platform administration")}</span><span>{t("Authorized personnel only.")}</span></footer>
     </div>
   );
 }
