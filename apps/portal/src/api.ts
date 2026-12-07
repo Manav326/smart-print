@@ -3036,6 +3036,7 @@ export async function replaceShopPhotoDocumentLocally(
         quotedAmountMinor: number;
         pricingVersion: number;
       };
+      }
 
       const raw = await response.text();
       let detail = "";
