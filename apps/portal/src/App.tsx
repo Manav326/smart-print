@@ -21,7 +21,7 @@ import ShopSubscriptionCheckout from "./ShopSubscriptionCheckout";
 import { buildCustomerUpiIntent } from "./upi-payment-intent";
 import { getPrinterReadinessReason, isPrinterAvailableForShop } from "./printer-availability";
 import { shouldBlockBatchCheckoutForExpiredQuote, shouldBlockQuoteRefreshForStatus } from "./batch-checkout-state";
-import { isCustomerBatchFinished } from "./customer-session-state";
+import { isActivePrintPipelineStatus, isCustomerBatchFinished, isCustomerJobTerminalStatus, resolveCustomerStatusPollIntervalMs } from "./customer-session-state";
 import { canFallbackToCloudFromLocalFailure, resolveCustomerUploadMode } from "./local-upload-routing";
 import AuthScreen from "./AuthScreen";
 import PublicLandingPage, { DownloadAction } from "./PublicLandingPage";
@@ -539,14 +539,26 @@ function ShopConsole({ tokens, onSignOut, dark, onToggleTheme }: { tokens: AuthT
     };
   }, [active, tokens.accessToken]);
 
+  const hasActiveJourneyWork = journeyJobs.some(job => isActivePrintPipelineStatus(job.status));
+
   useEffect(() => {
     if (active !== "Order Journey") return;
     void refreshOrderJourney();
-    const timer = window.setInterval(() => void refreshOrderJourney(), 15_000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(
+      () => { if (document.visibilityState !== "hidden") void refreshOrderJourney(); },
+      hasActiveJourneyWork ? 3_000 : 15_000
+    );
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshOrderJourney();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
     // The refresh callback is scoped to the active shop session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, tokens.accessToken]);
+  }, [active, tokens.accessToken, hasActiveJourneyWork]);
 
   const activeAgentCount = agentDevices.filter(agent => !agent.revokedUtc).length;
   const onlineAgentIds = new Set(agentDevices.filter(agent =>
@@ -3661,15 +3673,20 @@ function PrintQueuePage({ jobs, printers, agentDevices, searchQuery, loadingBatc
     finally { refreshRunning.current=false; }
   }
 
-  const hasActivePrintPipeline=jobs.some(job=>["PAID","PRINT_AUTHORIZED","DISPATCHED_TO_AGENT","AGENT_CLAIMED","PRINTING"].includes(job.status));
+  const hasActivePrintPipeline=jobs.some(job=>isActivePrintPipelineStatus(job.status));
 
   useEffect(()=>{
     if(!autoRefresh)return;
     const pollMilliseconds=hasActivePrintPipeline
       ? Math.min(2500,Math.max(5,refreshSeconds)*1000)
       : Math.max(5,refreshSeconds)*1000;
-    const timer=window.setInterval(()=>void refreshQueue(),pollMilliseconds);
-    return ()=>window.clearInterval(timer);
+    const timer=window.setInterval(()=>{if(document.visibilityState!=="hidden")void refreshQueue();},pollMilliseconds);
+    const onVisible=()=>{if(document.visibilityState==="visible")void refreshQueue();};
+    document.addEventListener("visibilitychange",onVisible);
+    return ()=>{
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",onVisible);
+    };
   },[autoRefresh,refreshSeconds,hasActivePrintPipeline]);
 
   const reviewableBatchFileStatuses=new Set(["AWAITING_SHOP_APPROVAL","AWAITING_PAYMENT","PAYMENT_REJECTED","REJECTED"]);
@@ -5751,6 +5768,8 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
     };
   };
 
+  const hasPendingBatchWork=uploadedBatch.some(item=>!isCustomerJobTerminalStatus(batchStatuses[item.job.id]?.status??item.job.status));
+
   useEffect(()=>{
     const items=uploadedBatch.length?uploadedBatch:(uploaded?[uploaded]:[]);
     if(items.length===0)return;
@@ -5779,9 +5798,18 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
       } finally {refreshing=false;}
     };
     void refreshAll();
-    const timer=window.setInterval(()=>void refreshAll(),30000);
-    return ()=>{active=false;window.clearInterval(timer);};
-  },[sessionToken,batchStatusKey,uploaded?.job.id]);
+    const timer=window.setInterval(
+      ()=>{if(document.visibilityState!=="hidden")void refreshAll();},
+      hasPendingBatchWork ? 4_000 : 15_000
+    );
+    const onVisible=()=>{if(document.visibilityState==="visible")void refreshAll();};
+    document.addEventListener("visibilitychange",onVisible);
+    return ()=>{
+      active=false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",onVisible);
+    };
+  },[sessionToken,batchStatusKey,uploaded?.job.id,hasPendingBatchWork]);
 
   useEffect(()=>{
     if(!uploaded)return;
@@ -6417,16 +6445,24 @@ function CustomerPrintFlow({dark,publicCode,sessionToken,paymentOptions,localAge
       !jobStatus.privateDocumentPurgedUtc;
     if(!liveStates.has(jobStatus.status)&&!waitingForPrivatePurge)return;
     let active=true;
-    const timer=window.setInterval(()=>{
+    const refreshLiveStatus=()=>{
+      if(document.visibilityState==="hidden")return;
       void getCustomerJobStatus(sessionToken,uploaded.job.id).then(refreshed=>{
         if(!active)return;
         rememberCustomerStatus(refreshed);
         rememberBatchPayment(refreshed.payment?.batchPayment);
       }).catch(()=>{/* Retry on the next interval without interrupting the flow. */});
-    },8000);
+    };
+    const timer=window.setInterval(
+      refreshLiveStatus,
+      resolveCustomerStatusPollIntervalMs(jobStatus.status,waitingForPrivatePurge)
+    );
+    const onVisible=()=>{if(document.visibilityState==="visible")refreshLiveStatus();};
+    document.addEventListener("visibilitychange",onVisible);
     return ()=>{
       active=false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange",onVisible);
     };
   },[sessionToken,uploaded?.job.id,jobStatus?.status,jobStatus?.privatePrinting,jobStatus?.privateDocumentPurgedUtc]);
 

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isCustomerBatchFinished, isCustomerJobTerminalStatus } from "../src/customer-session-state.ts";
+import {
+  isActivePrintPipelineStatus,
+  isCustomerBatchFinished,
+  isCustomerJobTerminalStatus,
+  resolveCustomerStatusPollIntervalMs
+} from "../src/customer-session-state.ts";
 
 const item = (id: string, status: string) => ({ job: { id, status } });
 
@@ -25,4 +30,16 @@ test("failed files are terminal but any unfinished file keeps the batch open", (
 test("the selected file fresh status overrides its stale upload snapshot", () => {
   assert.equal(isCustomerBatchFinished([item("selected", "AWAITING_SHOP_APPROVAL")],
     { selected: { status: "PRINTING" } }, "selected", "REFUNDED"), true);
+});
+
+test("active pipeline and private-purge stages use faster customer polling", () => {
+  assert.equal(isActivePrintPipelineStatus("PAID_AUTHORISED"), true);
+  assert.equal(isActivePrintPipelineStatus("SPOOLER_ACCEPTED"), true);
+  assert.equal(isActivePrintPipelineStatus("PRINTING"), true);
+  assert.equal(isActivePrintPipelineStatus("AWAITING_SHOP_APPROVAL"), false);
+  assert.equal(isActivePrintPipelineStatus("COMPLETED"), false);
+
+  assert.equal(resolveCustomerStatusPollIntervalMs("PRINTING", false), 3_000);
+  assert.equal(resolveCustomerStatusPollIntervalMs("COMPLETED", true), 3_000);
+  assert.equal(resolveCustomerStatusPollIntervalMs("AWAITING_PAYMENT", false), 6_000);
 });
